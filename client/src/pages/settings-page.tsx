@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
-import { Bot, Save, Loader2, Sparkles, Lock, Megaphone, Package, CreditCard, ArrowRight, Globe, Mail, Key, Server, ExternalLink, ShieldCheck } from "lucide-react";
+import { Bot, Save, Loader2, Sparkles, Lock, Megaphone, Package, CreditCard, ArrowRight, Globe, Mail, Key, Server, ExternalLink, ShieldCheck, Snowflake } from "lucide-react";
 
 export default function SettingsPage() {
   const { toast } = useToast();
@@ -159,6 +159,42 @@ export default function SettingsPage() {
         description: "The MiniApp store theme was updated instantly.",
       });
     }
+  });
+
+  const [christmasMode, setChristmasMode] = useState(true);
+  const { data: christmasModeSetting } = useQuery<{ key: string; value: string }>({
+    queryKey: ["/api/settings/CHRISTMAS_MODE"],
+  });
+  useEffect(() => {
+    if (christmasModeSetting?.value !== undefined && christmasModeSetting.value !== "") {
+      setChristmasMode(christmasModeSetting.value === "true");
+    }
+  }, [christmasModeSetting]);
+
+  const christmasModeMutation = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const res = await apiRequest("POST", "/api/settings", {
+        key: "CHRISTMAS_MODE",
+        value: enabled ? "true" : "false",
+      });
+      return res.json();
+    },
+    onSuccess: (_data, enabled) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/CHRISTMAS_MODE"] });
+      toast({
+        title: enabled ? "Christmas Mode Activated! ❄️" : "Christmas Mode Turned Off",
+        description: enabled
+          ? "Smooth snowfall animation is now live across YouuHost & Gemini Portal."
+          : "Holiday snowfall animation has been disabled.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Failed to Update Christmas Mode",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
   });
 
   const adminBotTokenMutation = useMutation({
@@ -1229,6 +1265,52 @@ export default function SettingsPage() {
                 <div className="mt-4 flex items-center gap-1.5 text-[11px] font-bold text-purple-300">
                   <span>🚀 Original Shopeefy Theme</span>
                 </div>
+              </div>
+            </div>
+
+            {/* Christmas Mode Live Toggle */}
+            <div className={`p-4 rounded-2xl border transition-all duration-300 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              christmasMode
+                ? "bg-gradient-to-r from-sky-950/60 via-indigo-950/50 to-emerald-950/50 border-sky-400/40 shadow-lg shadow-sky-950/30"
+                : "bg-white/5 border-white/10"
+            }`}>
+              <div className="flex items-start gap-3">
+                <div className={`p-2.5 rounded-xl border shrink-0 ${
+                  christmasMode
+                    ? "bg-sky-400/15 border-sky-400/35 text-sky-300"
+                    : "bg-white/5 border-white/10 text-white/50"
+                }`}>
+                  <Snowflake className={`w-5 h-5 ${christmasMode ? "animate-spin" : ""}`} style={christmasMode ? { animationDuration: "9s" } : undefined} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-extrabold text-white">Christmas Mode (Snowfall Theme)</h4>
+                    <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                      christmasMode
+                        ? "bg-sky-400 text-sky-950"
+                        : "bg-white/10 text-white/60"
+                    }`}>
+                      {christmasMode ? "Active" : "Off"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-white/60 mt-1">
+                    Enable smooth falling snow animation across YouuHost Storefront and Gemini Activation Portal in real time.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                <Label htmlFor="christmas-mode-switch" className="text-xs font-bold text-white/70 cursor-pointer">
+                  {christmasMode ? "ON" : "OFF"}
+                </Label>
+                <Switch
+                  id="christmas-mode-switch"
+                  checked={christmasMode}
+                  disabled={christmasModeMutation.isPending}
+                  onCheckedChange={(checked) => {
+                    setChristmasMode(checked);
+                    christmasModeMutation.mutate(checked);
+                  }}
+                />
               </div>
             </div>
           </CardContent>

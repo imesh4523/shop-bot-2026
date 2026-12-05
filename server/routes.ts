@@ -10952,6 +10952,9 @@ app.post("/api/settings", isAuth, async (req, res) => {
     } else if (key === "VAPID_PUBLIC_KEY" || key === "VAPID_PRIVATE_KEY" || key === "VAPID_SUBJECT") {
       const { initPushNotifications } = await import("./push-notifications");
       await initPushNotifications();
+    } else if (key === "CHRISTMAS_MODE") {
+      const { GeminiService } = await import("./gemini-service");
+      GeminiService.refreshWarmStatusSnapshot().catch(() => {});
     }
 
     res.json(updated);
@@ -10976,13 +10979,15 @@ app.get("/api/settings/:key", async (req, res, next) => {
     'BOT_USERNAME', 'faq_content', 'CURRENCY_RATES', 'VAPID_PUBLIC_KEY', 
     'MINI_APP_URL', 'BOT_ABOUT_TEXT', 'BOT_DESCRIPTION_TEXT', 'REVIEWS_CHANNEL_URL',
     'SHOW_OUT_OF_STOCK_PRODUCTS', 'MINI_APP_THEME', 'HERO_BANNERS_CONFIG', 'TERMS_AND_CONDITIONS',
-    'CATALOG_CUSTOM_ORDER'
+    'CATALOG_CUSTOM_ORDER', 'CHRISTMAS_MODE'
   ];
   const isAuthorized = !!req.session?.userId || (typeof req.isAuthenticated === 'function' && req.isAuthenticated());
   if (!publicKeys.includes(req.params.key) && !isAuthorized) {
     return res.status(401).json({ message: "Unauthorized" });
   }
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
     const setting = await storage.getSetting(req.params.key);
     res.json(setting || { key: req.params.key, value: "" });
   } catch (err) {

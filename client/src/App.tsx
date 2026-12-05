@@ -450,12 +450,14 @@ function Router() {
 }
 
 import { ThemeProvider } from "@/components/theme-provider";
+import { ChristmasSnow } from "@/components/christmas-snow";
 
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light" storageKey="youuhost-theme">
         <TooltipProvider>
+          <ChristmasSnow />
           <Toaster />
           <AdminNotifier />
           <ErrorBoundary>

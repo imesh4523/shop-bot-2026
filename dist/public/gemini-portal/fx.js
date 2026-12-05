@@ -129,3 +129,99 @@
     lb.querySelector('.globe').appendChild(v); lb.classList.add('has-media');
   }
 })();
+
+/* 4. Smooth 60fps Christmas Mode snowfall engine (toggled live via CHRISTMAS_MODE) */
+(function () {
+  var canvas = document.getElementById('snowCanvas');
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  var ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  var active = false, rafId = 0, flakes = [], lastTs = 0, w = 0, h = 0, dpr = 1;
+
+  function makeFlake(randomY) {
+    var depth = 0.25 + Math.random() * 0.75;
+    return {
+      x: Math.random() * (w || window.innerWidth),
+      y: randomY ? Math.random() * (h || window.innerHeight) : -12 - Math.random() * 36,
+      r: 1.1 + depth * 2.4,
+      vy: 18 + depth * 36,
+      vx: (Math.random() - 0.5) * 10 * depth,
+      amp: 8 + depth * 18,
+      freq: 0.45 + Math.random() * 0.75,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.35 + depth * 0.55,
+    };
+  }
+
+  function resize() {
+    w = window.innerWidth || document.documentElement.clientWidth;
+    h = window.innerHeight || document.documentElement.clientHeight;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    var want = Math.min(80, Math.max(36, Math.round((w * h) / 22000)));
+    while (flakes.length < want) flakes.push(makeFlake(true));
+    if (flakes.length > want) flakes.length = want;
+  }
+
+  function tick(now) {
+    if (!active) { rafId = 0; return; }
+    if (!document.hidden) {
+      var dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      var sec = now / 1000;
+      var isLight = document.documentElement.dataset.theme === 'light';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      for (var i = 0; i < flakes.length; i++) {
+        var f = flakes[i];
+        f.y += f.vy * dt;
+        f.x += (f.vx + Math.sin(sec * f.freq + f.phase) * f.amp) * dt;
+        if (f.y > h + 12) { flakes[i] = makeFlake(false); continue; }
+        if (f.x < -12) f.x = w + 10;
+        else if (f.x > w + 12) f.x = -10;
+
+        var g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.9);
+        if (isLight) {
+          g.addColorStop(0, 'rgba(255,255,255,' + Math.min(0.95, f.alpha + 0.15) + ')');
+          g.addColorStop(0.55, 'rgba(125,211,252,' + (f.alpha * 0.65) + ')');
+          g.addColorStop(1, 'rgba(125,211,252,0)');
+        } else {
+          g.addColorStop(0, 'rgba(255,255,255,' + f.alpha + ')');
+          g.addColorStop(0.55, 'rgba(219,234,254,' + (f.alpha * 0.55) + ')');
+          g.addColorStop(1, 'rgba(219,234,254,0)');
+        }
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r * 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      lastTs = now;
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  window.addEventListener('resize', function () { if (active) resize(); }, { passive: true });
+  document.addEventListener('visibilitychange', function () { lastTs = performance.now(); });
+
+  window.setChristmasMode = function (on) {
+    var next = !!on;
+    document.documentElement.classList.toggle('is-xmas', next);
+    if (next === active) return;
+    active = next;
+    canvas.classList.toggle('is-on', active);
+    if (active) {
+      resize();
+      lastTs = performance.now();
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    } else {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+  if (document.documentElement.dataset.xmas === '1') window.setChristmasMode(true);
+})();

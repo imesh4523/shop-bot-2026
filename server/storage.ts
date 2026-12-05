@@ -222,14 +222,26 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
+  private fastSettingCache = new Map<string, { data: { key: string; value: string; updatedAt?: Date }; expiresAt: number }>();
+
   // Settings
   async getSetting(key: string): Promise<{ key: string; value: string } | undefined> {
+    if (key === "CHRISTMAS_MODE") {
+      const hit = this.fastSettingCache.get(key);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.data;
+      }
+    }
     const [setting] = await db.select().from(settings).where(eq(settings.key, key));
     if (!setting) return undefined;
-    return {
+    const resolved = {
       ...setting,
       value: isEncrypted(setting.value) ? decryptSensitive(setting.value) : setting.value
     };
+    if (key === "CHRISTMAS_MODE") {
+      this.fastSettingCache.set(key, { data: resolved, expiresAt: Date.now() + 1500 });
+    }
+    return resolved;
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
@@ -280,7 +292,8 @@ export class DatabaseStorage implements IStorage {
       { key: "APTOS_VERIFICATION_MODE", value: "binance" },
       { key: "SPAM_AUTO_BAN_ENABLED", value: "true" },
       { key: "SPAM_MAX_REQ_PER_MIN", value: "15" },
-      { key: "SPAM_TEMP_BAN_DURATION_MINS", value: "15" }
+      { key: "SPAM_TEMP_BAN_DURATION_MINS", value: "15" },
+      { key: "CHRISTMAS_MODE", value: "true" }
     ];
 
     for (const s of defaultSettings) {
@@ -329,10 +342,14 @@ export class DatabaseStorage implements IStorage {
       result = inserted;
     }
 
-    return {
+    const resolved = {
       key: result.key,
       value: isEncrypted(result.value) ? decryptSensitive(result.value) : result.value
     };
+    if (key === "CHRISTMAS_MODE") {
+      this.fastSettingCache.set(key, { data: resolved, expiresAt: Date.now() + 1500 });
+    }
+    return resolved;
   }
 
   async setSetting(key: string, value: string): Promise<{ key: string; value: string }> {

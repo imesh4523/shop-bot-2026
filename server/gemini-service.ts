@@ -653,6 +653,8 @@ export class GeminiService {
         noticeId: "",
         storeDomain: "youuhost.com",
       }));
+      const christmasRaw = await this.getSetting("CHRISTMAS_MODE");
+      const christmasEnabled = christmasRaw !== "false";
 
       const buildOkPayload = (opts: {
         maintenance?: boolean;
@@ -664,6 +666,7 @@ export class GeminiService {
         ok: true,
         maintenance: opts.maintenance ?? cfg.maintenance,
         accepting: opts.accepting ?? cfg.accepting,
+        christmas: christmasEnabled,
         notice: opts.notice ?? (cfg.noticeText ? { code: "other", vars: { text: cfg.noticeText } } : null),
         notice_id: opts.notice_id ?? (cfg.noticeId || null),
         cost: 1,
@@ -714,7 +717,7 @@ export class GeminiService {
             cachedQueue = { data: null, fetchedAt: Date.now() };
             const snap = {
               httpStatus: 503,
-              payload: { error: "unavailable", msg: { code: "unavailable" } },
+              payload: { error: "unavailable", msg: { code: "unavailable" }, christmas: christmasEnabled },
               fetchedAt: Date.now(),
             };
             warmPortalStatus = snap;
@@ -737,7 +740,7 @@ export class GeminiService {
             cachedQueue = { data: null, fetchedAt: Date.now() };
             const snap = {
               httpStatus: 503,
-              payload: { error: "unavailable", msg: { code: "unavailable" } },
+              payload: { error: "unavailable", msg: { code: "unavailable" }, christmas: christmasEnabled },
               fetchedAt: Date.now(),
             };
             warmPortalStatus = snap;
@@ -799,7 +802,7 @@ export class GeminiService {
         cachedQueue = { data: null, fetchedAt: Date.now() };
         const snap = {
           httpStatus: 503,
-          payload: { error: "unavailable", msg: { code: "unavailable" } },
+          payload: { error: "unavailable", msg: { code: "unavailable" }, christmas: christmasEnabled },
           fetchedAt: Date.now(),
         };
         warmPortalStatus = snap;

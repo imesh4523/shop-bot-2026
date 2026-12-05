@@ -1029,7 +1029,10 @@ async function loadStatus(bg, live) {
       return;
     }
     statusSig = sig; queueSig = qs;
-  } catch { if (live) liveMiss = Math.min(liveMiss + 1, 4); /* the health pill already reflects outages */ }
+  } catch (e) {
+    if (live) liveMiss = Math.min(liveMiss + 1, 4); /* the health pill already reflects outages */
+    if (e && e.data && typeof e.data.christmas === 'boolean') state.status.christmas = e.data.christmas;
+  }
   applyStatus();
   updateEstimate();
 }
@@ -1146,6 +1149,10 @@ function applyStatus() {
   ['#verifyBtn', '#histBtn', '#sendAgain'].forEach(q => { const b = $(q); if (b) outBlock(b); });
   $$('.task [data-retry]').forEach(outBlock);
   renderQueue();
+  if (typeof s.christmas === 'boolean') {
+    document.documentElement.dataset.xmas = s.christmas ? '1' : '0';
+    if (typeof window.setChristmasMode === 'function') window.setChristmasMode(s.christmas);
+  }
 }
 /* the outage state: every CD-key action looks disabled - aria-disabled, so a click still says why instead of nothing
    happening (outageStop). Card buttons are re-made by polls, so taskCard calls this for its own too. */
