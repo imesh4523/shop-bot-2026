@@ -75990,7 +75990,7 @@ function le() {
   var h2 = l2.getContext("2d");
   h2.fillStyle = "#fff", h2.fillRect(0, 0, l2.width, l2.height);
   var f2 = { ignoreMouse: true, ignoreAnimation: true, ignoreDimensions: true }, d2 = this;
-  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-DxDq-qqk.js"), true ? [] : void 0)).catch(function(t4) {
+  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-BU9NFMt2.js"), true ? [] : void 0)).catch(function(t4) {
     return Promise.reject(new Error("Could not load canvg: " + t4));
   }).then(function(t4) {
     return t4.default ? t4.default : t4;
@@ -91793,10 +91793,12 @@ function BackupPage() {
   });
   const triggerMutation = useMutation({
     mutationFn: async () => {
+      await apiRequest("POST", "/api/backups/config", formData);
       const res = await apiRequest("POST", "/api/backups/trigger");
       return res.json();
     },
     onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/backups/config"] });
       queryClient.invalidateQueries({ queryKey: ["/api/backups/logs"] });
       toast2({
         title: "Backup Triggered",
@@ -92467,7 +92469,7 @@ function BackupPage() {
             !logs || logs.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full flex flex-col items-center justify-center text-white/20 gap-4", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { className: "w-8 h-8 animate-spin" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "italic font-medium animate-pulse", children: "Establishing terminal connection..." })
-            ] }) : logs.map((log2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-4 group animate-in slide-in-from-left-2 duration-300", children: [
+            ] }) : [...logs].reverse().map((log2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-4 group animate-in slide-in-from-left-2 duration-300", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-white/30 shrink-0 select-none font-medium text-xs", children: format(new Date(log2.createdAt), "HH:mm:ss") }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-col gap-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `
                           flex items-center gap-2 font-medium leading-relaxed

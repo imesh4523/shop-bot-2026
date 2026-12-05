@@ -1,4 +1,4 @@
-import { spawn } from "child_process";
+import { spawn, execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import { storage } from "./storage";
@@ -14,6 +14,7 @@ const TMP_DIR = path.join(PROJECT_ROOT, "tmp");
 
 export class BackupService {
   private static isRunning = false;
+  private static lastFailureRetryAt = new Map<number, number>();
 
   static async log(configId: number, message: string, level: "info" | "error" | "success" = "info") {
     console.log(`[BackupService] ${message}`);
@@ -115,26 +116,35 @@ export class BackupService {
     try {
       await this.log(configId, "Starting database backup process...");
 
-      // Determine pg_dump path
+      // Determine pg_dump path (supports project bin/, Windows Chocolatey/tools, Program Files, and PATH)
       let pgDumpPath = "pg_dump"; // Default for Linux/Docker
       if (process.platform === "win32") {
-        const winBinPath = path.join(PROJECT_ROOT, "bin", "pg_dump.exe");
-        if (fs.existsSync(winBinPath)) {
-          pgDumpPath = winBinPath;
+        const pgPaths = [
+          path.join(PROJECT_ROOT, "bin", "pg_dump.exe"),
+          "C:\\tools\\pgsql\\bin\\pg_dump.exe",
+          "C:\\Program Files\\PostgreSQL\\18\\bin\\pg_dump.exe",
+          "C:\\Program Files\\PostgreSQL\\17\\bin\\pg_dump.exe",
+          "C:\\Program Files\\PostgreSQL\\16\\bin\\pg_dump.exe",
+          "C:\\Program Files\\PostgreSQL\\15\\bin\\pg_dump.exe",
+          "C:\\Program Files\\PostgreSQL\\14\\bin\\pg_dump.exe",
+        ];
+        const found = pgPaths.find((p) => fs.existsSync(p));
+        if (found) {
+          pgDumpPath = found;
         } else {
-          const pgPaths = [
-            "C:\\Program Files\\PostgreSQL\\17\\bin\\pg_dump.exe",
-            "C:\\Program Files\\PostgreSQL\\16\\bin\\pg_dump.exe",
-            "C:\\Program Files\\PostgreSQL\\15\\bin\\pg_dump.exe",
-            "C:\\Program Files\\PostgreSQL\\14\\bin\\pg_dump.exe",
-          ];
-          for (const p of pgPaths) {
-            if (fs.existsSync(p)) {
-              pgDumpPath = p;
-              break;
-            }
-          }
+          try {
+            const whereOut = execFileSync("where.exe", ["pg_dump"], { encoding: "utf8", timeout: 3000 })
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find((l) => l && fs.existsSync(l));
+            if (whereOut) pgDumpPath = whereOut;
+          } catch {}
         }
+      }
+
+      const targetDbUrl = (config.dbUrl || "").trim() || (process.env.DATABASE_URL || "").trim();
+      if (!targetDbUrl) {
+        throw new Error("No PostgreSQL connection URL configured.");
       }
 
       await this.log(configId, `Using pg_dump binary: ${pgDumpPath}`);
@@ -142,7 +152,7 @@ export class BackupService {
       // Extract password if present in the connection string
       let dbPassword = "";
       try {
-        const parsed = new URL(config.dbUrl);
+        const parsed = new URL(targetDbUrl);
         dbPassword = decodeURIComponent(parsed.password || "");
       } catch (e) {}
 
@@ -150,7 +160,7 @@ export class BackupService {
       const args = [
         "--format=c",
         "--file=" + rawDumpPath,
-        config.dbUrl,
+        targetDbUrl,
       ];
 
       const child = spawn(pgDumpPath, args, {
@@ -291,10 +301,12 @@ export class BackupService {
         }
       }
 
-      // Update last backup timestamp
+      // Update last backup timestamp and clear any failure backoff
+      this.lastFailureRetryAt.delete(configId);
       await storage.updateBackupConfig(configId, { lastBackupAt: new Date() });
 
     } catch (error: any) {
+      this.lastFailureRetryAt.set(configId, Date.now() + 5 * 60 * 1000);
       await this.log(configId, `Backup failed: ${error.message}`, "error");
     } finally {
       // Cleanup temporary files
@@ -336,6 +348,8 @@ export class BackupService {
           const frequencyMs = frequencyHours * 60 * 60 * 1000;
 
           if (now - lastBackup >= frequencyMs) {
+            const retryAfter = this.lastFailureRetryAt.get(config.id) || 0;
+            if (now < retryAfter) continue;
             console.log(`Triggering scheduled backup for config ${config.id}...`);
             this.performBackup(config.id);
           }

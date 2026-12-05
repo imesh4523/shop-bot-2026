@@ -474,10 +474,13 @@ export default function BackupPage() {
 
   const triggerMutation = useMutation({
     mutationFn: async () => {
+      // Save latest form values (including any newly edited DB URL / Rclone folder) before triggering dump
+      await apiRequest("POST", "/api/backups/config", formData);
       const res = await apiRequest("POST", "/api/backups/trigger");
       return res.json();
     },
     onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/backups/config"] });
       queryClient.invalidateQueries({ queryKey: ["/api/backups/logs"] });
       toast({
         title: "Backup Triggered",
@@ -1172,7 +1175,7 @@ export default function BackupPage() {
                     <div className="italic font-medium animate-pulse">Establishing terminal connection...</div>
                   </div>
                 ) : (
-                  logs.map((log) => (
+                  [...logs].reverse().map((log) => (
                     <div key={log.id} className="flex gap-4 group animate-in slide-in-from-left-2 duration-300">
                       <span className="text-white/30 shrink-0 select-none font-medium text-xs">
                         {format(new Date(log.createdAt), "HH:mm:ss")}
