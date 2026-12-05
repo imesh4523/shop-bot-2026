@@ -35,7 +35,8 @@ export const pool = new Pool({
   min: 2,
   max: 8,
   idleTimeoutMillis: 60000,
-  connectionTimeoutMillis: 15000
+  connectionTimeoutMillis: 15000,
+  statement_timeout: 15000,
 });
 
 // Periodic heartbeat to keep connections permanently warm and eliminate 2-second SSL re-handshakes

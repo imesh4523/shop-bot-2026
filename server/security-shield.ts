@@ -117,6 +117,13 @@ const BLOCKED_PATH_PATTERNS = [
   /\/etc\/passwd/i,
   /\/proc\/self/i,
   /\/\.\.\//, // Path traversal ../
+  /\/package\.json/i,
+  /\/package-lock\.json/i,
+  /\/tsconfig\.json/i,
+  /\/drizzle\.config/i,
+  /\/server\//i,
+  /\/shared\//i,
+  /\/\.do\//i,
 ];
 
 // --- SQL INJECTION / XSS HEURISTIC PATTERNS ---
@@ -164,8 +171,8 @@ function isExemptPath(url: string, path: string, host: string): boolean {
     return true;
   }
 
-  // 4. Static frontend assets (images, stylesheets, scripts, fonts, video guides)
-  if (
+  // 4. Static frontend assets (NEVER exempt /api/* routes)
+  if (!path.startsWith("/api/") && (
     path.startsWith("/assets/") ||
     path.startsWith("/static/") ||
     path.startsWith("/uploads/") ||
@@ -187,7 +194,7 @@ function isExemptPath(url: string, path: string, host: string): boolean {
     path.endsWith(".webm") ||
     path.endsWith(".vtt") ||
     path.endsWith(".map")
-  ) {
+  )) {
     return true;
   }
 
@@ -209,22 +216,32 @@ function isPrivateOrSharedIp(ip: string): boolean {
   );
 }
 
-// Helper: Extract real client IP securely
+// Helper: Extract real client IP securely (only trust proxy forwarding headers from local/private/proxy hops)
 export function getClientIp(req: Request): string {
-  const cfIp = req.headers["cf-connecting-ip"];
-  if (cfIp && typeof cfIp === "string") return cfIp.trim();
+  const rawSocketIp = (req.socket?.remoteAddress || "").replace(/^::ffff:/, "").trim();
+  const behindTrustedProxy = !rawSocketIp || isPrivateOrSharedIp(rawSocketIp);
 
-  const xff = req.headers["x-forwarded-for"];
-  if (xff && typeof xff === "string") {
-    const parts = xff.split(",");
-    const clientIp = parts[0]?.trim();
-    if (clientIp) return clientIp;
+  if (behindTrustedProxy) {
+    const cfIp = req.headers["cf-connecting-ip"];
+    if (cfIp && typeof cfIp === "string") {
+      const cleaned = cfIp.trim();
+      if (/^[0-9a-fA-F:.]{3,45}$/.test(cleaned)) return cleaned;
+    }
+
+    const xff = req.headers["x-forwarded-for"];
+    if (xff && typeof xff === "string") {
+      const clientIp = xff.split(",")[0]?.trim();
+      if (clientIp && /^[0-9a-fA-F:.]{3,45}$/.test(clientIp)) return clientIp;
+    }
+
+    const realIp = req.headers["x-real-ip"];
+    if (realIp && typeof realIp === "string") {
+      const cleaned = realIp.trim();
+      if (/^[0-9a-fA-F:.]{3,45}$/.test(cleaned)) return cleaned;
+    }
   }
 
-  const realIp = req.headers["x-real-ip"];
-  if (realIp && typeof realIp === "string") return realIp.trim();
-
-  return req.ip || req.socket.remoteAddress || "127.0.0.1";
+  return rawSocketIp || req.ip || "127.0.0.1";
 }
 
 // Record security threat event
@@ -287,17 +304,32 @@ export function securityShieldMiddleware(req: Request, res: Response, next: Next
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   res.removeHeader("X-Powered-By"); // Hide Express tech stack
 
-  // 2. WHITELISTED & PRIVATE / PROXY IP BYPASS
+  // 2. MALICIOUS SCANNER USER AGENT & PATH PROBE DETECTION (Must run BEFORE exemptions!)
+  for (const botPattern of MALICIOUS_USER_AGENTS) {
+    if (botPattern.test(userAgent)) {
+      logThreat(req, "scanner_bot", "blocked");
+      return res.status(403).json({ error: "FORBIDDEN", message: "Automated vulnerability scanners are strictly prohibited." });
+    }
+  }
+
+  for (const pathPattern of BLOCKED_PATH_PATTERNS) {
+    if (pathPattern.test(url)) {
+      logThreat(req, "path_traversal", "blocked");
+      return res.status(403).json({ error: "FORBIDDEN", message: "Probing internal/system paths is blocked." });
+    }
+  }
+
+  // 3. WHITELISTED & PRIVATE / PROXY IP BYPASS
   if (isPrivateOrSharedIp(ip)) {
     ipJailMap.delete(ip); // Auto-clear if previously recorded
   }
 
-  // 3. EXEMPTION CHECK (Documentation, Static Assets, Health Checks)
+  // 4. EXEMPTION CHECK (Documentation, Static Assets, Health Checks)
   if (isExemptPath(url, path, host)) {
     return next();
   }
 
-  // 4. CHECK IP JAIL (INSTANT DROP FOR PERSISTENT PUBLIC ATTACKERS ONLY)
+  // 5. CHECK IP JAIL (INSTANT DROP FOR PERSISTENT PUBLIC ATTACKERS ONLY)
   if (!isPrivateOrSharedIp(ip)) {
     const jailRecord = ipJailMap.get(ip);
     if (jailRecord && now < jailRecord.expiresAt) {
@@ -307,22 +339,6 @@ export function securityShieldMiddleware(req: Request, res: Response, next: Next
         message: `Your IP (${ip}) has been blocked by Shopeefy Security Shield for suspicious activity. Retry in ${remainingMins} minute(s).`,
         code: "SECURITY_IP_JAILED",
       });
-    }
-  }
-
-  // 5. MALICIOUS SCANNER USER AGENT DETECTION (Drop request immediately, don't jail shared proxies)
-  for (const botPattern of MALICIOUS_USER_AGENTS) {
-    if (botPattern.test(userAgent)) {
-      logThreat(req, "scanner_bot", "blocked");
-      return res.status(403).json({ error: "FORBIDDEN", message: "Automated vulnerability scanners are strictly prohibited." });
-    }
-  }
-
-  // 6. PATH TRAVERSAL & EXPLOIT PROBE DETECTION (Drop probe immediately, don't jail shared proxies)
-  for (const pathPattern of BLOCKED_PATH_PATTERNS) {
-    if (pathPattern.test(url)) {
-      logThreat(req, "path_traversal", "blocked");
-      return res.status(403).json({ error: "FORBIDDEN", message: "Probing internal/system paths is blocked." });
     }
   }
 

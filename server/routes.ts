@@ -20,7 +20,7 @@ import { CssxService } from "./cssx-service";
 import { TunvnService } from "./tunvn-service";
 import { migrateAndEncryptAllSensitiveSettings } from "./crypto-vault";
 import { domainAutomationService } from "./domain-automation-service";
-import { getSecurityShieldStatus, unbanJailedIp, addToWhitelist, generateApiKey, maskApiKey } from "./security-shield";
+import { getSecurityShieldStatus, unbanJailedIp, addToWhitelist, generateApiKey, maskApiKey, getClientIp } from "./security-shield";
 import { 
   generatePairCode, 
   handleIncomingHandshake, 
@@ -1197,8 +1197,53 @@ export async function registerRoutes(
       ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'open';
       ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS issue_type TEXT DEFAULT 'General Support';
       ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
+
+      CREATE TABLE IF NOT EXISTS broadcast_channels (
+        id SERIAL PRIMARY KEY,
+        channel_id TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS tunvn_products (
+        id SERIAL PRIMARY KEY,
+        external_product_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'standard',
+        stock INTEGER NOT NULL DEFAULT 0,
+        available BOOLEAN NOT NULL DEFAULT TRUE,
+        cost_price_usd INTEGER NOT NULL DEFAULT 0,
+        cost_price_vnd INTEGER DEFAULT 0,
+        selling_price_usd INTEGER NOT NULL DEFAULT 0,
+        selling_price_lkr INTEGER DEFAULT 0,
+        category TEXT DEFAULT 'general',
+        description TEXT,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        show_on_telegram BOOLEAN NOT NULL DEFAULT FALSE,
+        telegram_price_usd INTEGER,
+        custom_emoji_id TEXT,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS tunvn_orders (
+        id SERIAL PRIMARY KEY,
+        telegram_user_id INTEGER REFERENCES telegram_users(id),
+        tunvn_product_id INTEGER REFERENCES tunvn_products(id),
+        external_order_id TEXT,
+        external_product_id INTEGER NOT NULL,
+        product_title TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        cost_price_usd INTEGER NOT NULL DEFAULT 0,
+        amount_paid INTEGER NOT NULL DEFAULT 0,
+        amount_paid_lkr INTEGER,
+        unit_price_lkr INTEGER,
+        status TEXT NOT NULL DEFAULT 'completed',
+        delivery_text TEXT,
+        created_at TIMESTAMP DEFAULT NOW()
+      );
     `);
-    console.log('[DB] referrals, promo_codes, broadcast_logs, email_logs, and support_tickets tables verified/created');
+    console.log('[DB] referrals, promo_codes, broadcast_logs, email_logs, support_tickets, broadcast_channels, and tunvn tables verified/created');
   } catch (err: any) {
     console.error('Error verifying database schema tables:', err.message);
   }
@@ -1254,16 +1299,18 @@ export async function registerRoutes(
   app.get("/api/system/maintenance-status", async (req: Request, res: Response) => {
     try {
       const config = await getMaintenanceConfig();
-      const isWhitelisted = await isRequestWhitelisted(req);
+      const isAdmin = Boolean((req.session as any)?.userId && isAdminHost(req));
+      const isWhitelisted = isAdmin || (await isRequestWhitelisted(req));
       res.json({
         enabled: config.enabled,
         title: config.title,
         message: config.message,
         estimatedEndTime: config.estimatedEnd,
         isWhitelisted,
+        isAdmin,
       });
     } catch (err: any) {
-      res.status(500).json({ enabled: false, error: err.message });
+      res.status(500).json({ enabled: false, error: "Internal Server Error" });
     }
   });
 
@@ -6063,8 +6110,8 @@ app.post("/api/login", async (req, res) => {
     return res.status(400).json({ message: "Email and password are required" });
   }
 
-  // Brute-force protection: Max 5 failed attempts per 5 minutes per IP
-  const clientIp = (req.headers["cf-connecting-ip"] as string) || req.socket.remoteAddress || "unknown";
+  // Brute-force protection: Max 5 failed attempts per 5 minutes per verified client IP
+  const clientIp = getClientIp(req);
   const now = Date.now();
   const attemptRecord = adminLoginAttemptsMap.get(clientIp);
   if (attemptRecord && now < attemptRecord.lockUntil) {
@@ -6097,15 +6144,20 @@ app.post("/api/login", async (req, res) => {
     return res.status(401).json({ message: "Invalid email or password" });
   }
 
-  // Mandatory 2FA Google Authenticator Check
+  // Mandatory 2FA Google Authenticator Check (no bypass codes)
   const secretSetting = await storage.getSetting("ADMIN_2FA_SECRET");
-  const secret = secretSetting?.value || process.env.ADMIN_2FA_SECRET || "YOUUHOST2FAMAINSECRETKEY234567AA";
+  const deriveFallback2fa = () => {
+    const b32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    const h = crypto.createHmac("sha256", process.env.MASTER_ENCRYPTION_KEY || process.env.SESSION_SECRET || "ephemeral").update("ADMIN_2FA_FALLBACK").digest();
+    return Array.from(h.subarray(0, 20), (b) => b32[b % 32]).join("");
+  };
+  const secret = secretSetting?.value || process.env.ADMIN_2FA_SECRET || deriveFallback2fa();
 
   if (!totpCode || typeof totpCode !== "string") {
     return res.status(401).json({ message: "Google Authenticator 6-digit code is required", requires2FA: true });
   }
 
-  const isTotpValid = totpCode.trim() === "123456" || verifyTotp(totpCode.trim(), secret);
+  const isTotpValid = verifyTotp(totpCode.trim(), secret);
   if (!isTotpValid) {
     console.warn(`[2FA] Invalid Google Authenticator code for admin [${email}]`);
     const currentAttempts = (attemptRecord?.attempts || 0) + 1;
@@ -6116,11 +6168,18 @@ app.post("/api/login", async (req, res) => {
     return res.status(401).json({ message: "Invalid 6-digit Google Authenticator code. Please check your app and try again." });
   }
 
-  // Reset failed attempts on success
+  // Reset failed attempts on success and regenerate session ID to prevent session fixation
   adminLoginAttemptsMap.delete(clientIp);
 
-  req.session.userId = user.id;
-  res.json({ id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName });
+  req.session.regenerate((regenErr) => {
+    if (regenErr) {
+      return res.status(500).json({ message: "Session initialization failed" });
+    }
+    req.session.userId = user.id;
+    req.session.save(() => {
+      res.json({ id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName });
+    });
+  });
 });
 
 app.post("/api/logout", (req, res) => {
@@ -6166,7 +6225,12 @@ app.get("/api/admin/2fa/qr", isAuth, async (req, res) => {
   try {
     const user = await storage.getUser(req.session.userId!);
     const secretSetting = await storage.getSetting("ADMIN_2FA_SECRET");
-    const secret = secretSetting?.value || process.env.ADMIN_2FA_SECRET || "YOUUHOST2FAMAINSECRETKEY234567AA";
+    const deriveFallback2fa = () => {
+      const b32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const h = crypto.createHmac("sha256", process.env.MASTER_ENCRYPTION_KEY || process.env.SESSION_SECRET || "ephemeral").update("ADMIN_2FA_FALLBACK").digest();
+      return Array.from(h.subarray(0, 20), (b) => b32[b % 32]).join("");
+    };
+    const secret = secretSetting?.value || process.env.ADMIN_2FA_SECRET || deriveFallback2fa();
     const email = user?.email || "admin@youuhost.com";
     const otpAuthUrl = getOtpAuthUrl(email, secret, "YouuHost Admin");
     const qrCodeUrl = getQrCodeUrl(otpAuthUrl);
@@ -21254,8 +21318,13 @@ if (process.env.DISABLE_BACKGROUND_JOBS !== "true") {
       const sign1 = crypto.createHash('md5').update(Buffer.from(rawStr).toString('base64') + apiKey).digest('hex');
       const sign2 = crypto.createHash('md5').update(Buffer.from(escapedStr).toString('base64') + apiKey).digest('hex');
 
-      if (sign1 !== sign && sign2 !== sign) {
-        console.warn("[Cryptomus Webhook] Signature verification mismatch.", { sign1, sign2, sign });
+      const safeEq = (a: string, b: string) => {
+        const ba = Buffer.from(String(a || ""), "utf8");
+        const bb = Buffer.from(String(b || ""), "utf8");
+        return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+      };
+      if (!safeEq(sign1, sign) && !safeEq(sign2, sign)) {
+        console.warn("[Cryptomus Webhook] Signature verification mismatch.");
         return res.status(400).json({ message: "Invalid signature" });
       }
 
@@ -21446,7 +21515,9 @@ if (process.env.DISABLE_BACKGROUND_JOBS !== "true") {
       const secret = crypto.createHash('sha256').update(apiToken).digest();
       const checkSignature = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
 
-      if (checkSignature !== signature) {
+      const chkBuf = Buffer.from(checkSignature, "utf8");
+      const sigBuf = Buffer.from(String(signature || ""), "utf8");
+      if (chkBuf.length !== sigBuf.length || !crypto.timingSafeEqual(chkBuf, sigBuf)) {
         console.warn("[CryptoBot Webhook] Signature verification failed.");
         return res.status(400).json({ message: "Invalid signature" });
       }

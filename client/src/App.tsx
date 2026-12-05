@@ -172,7 +172,11 @@ function DirectProductRouteHandler({ params }: { params?: { slug?: string } }) {
 
 function Router() {
   const [location] = useLocation();
-  const isAdminRoute = location.startsWith("/imeshadmindashbord") || location === "/login";
+  const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  const isDedicatedAdminDomain =
+    host === "imeshmain2.youuhost.com" || host.startsWith("imeshmain2.") || host.startsWith("admin.");
+  const isAdminRoute =
+    location.startsWith("/imeshadmindashbord") || location === "/login" || isDedicatedAdminDomain;
 
   const { data: maintStatus, refetch: refetchMaintStatus } = useQuery<{
     enabled: boolean;
@@ -180,6 +184,7 @@ function Router() {
     message?: string;
     estimatedEndTime?: string;
     isWhitelisted?: boolean;
+    isAdmin?: boolean;
   }>({
     queryKey: ["/api/system/maintenance-status"],
     refetchInterval: 2500,
@@ -207,7 +212,7 @@ function Router() {
     };
   }, [refetchMaintStatus]);
 
-  if (maintStatus?.enabled && !maintStatus.isWhitelisted && !isAdminRoute) {
+  if (maintStatus?.enabled && !maintStatus.isWhitelisted && !maintStatus.isAdmin && !isAdminRoute) {
     return (
       <MaintenancePage
         title={maintStatus.title}

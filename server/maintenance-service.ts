@@ -136,16 +136,8 @@ export async function isRequestWhitelisted(req: Request): Promise<boolean> {
     }
   }
 
-  // 3. Check Customer Session / Token
-  let customerUserId = (req.session as any)?.customerUserId;
-  if (!customerUserId) {
-    const rawAuth = (req.headers["authorization"] as string) || (req.headers["x-customer-auth-token"] as string);
-    if (rawAuth && rawAuth.startsWith("Bearer yh_cust_")) {
-      const token = rawAuth.replace(/^Bearer\s+/i, "").trim();
-      const parts = token.replace("yh_cust_", "").split("_");
-      if (parts[0]) customerUserId = parseInt(parts[0], 10);
-    }
-  }
+  // 3. Check Verified Customer Session ONLY (never accept unsigned header token IDs!)
+  const customerUserId = (req.session as any)?.customerUserId;
 
   if (customerUserId) {
     const user = await storage.getTelegramUserById(customerUserId);
@@ -182,22 +174,7 @@ export async function isRequestWhitelisted(req: Request): Promise<boolean> {
     }
   }
 
-  // 4. Check Telegram Mini App InitData
-  const initData = req.headers["x-telegram-init-data"] as string;
-  if (initData) {
-    try {
-      const urlParams = new URLSearchParams(initData);
-      const userStr = urlParams.get("user");
-      if (userStr) {
-        const tgData = JSON.parse(userStr);
-        if (tgData.id && await isTelegramUserWhitelisted(tgData.id, tgData.username)) {
-          return true;
-        }
-      }
-    } catch {}
-  }
-
-  // 5. Check Developer API Key (Header: X-API-Key or Authorization: Bearer yh_...)
+  // 4. Developer API Key Check (checksum + DB verified active key)
   const apiKeyHeader = (req.headers["x-api-key"] as string) || (req.headers["authorization"] as string);
   if (apiKeyHeader) {
     const cleanKey = apiKeyHeader.replace(/^Bearer\s+/i, "").trim();
@@ -262,15 +239,20 @@ export async function maintenanceShieldMiddleware(req: Request, res: Response, n
       rawHost = (req.headers["host"] as string) || req.hostname || "";
     }
     const host = rawHost.split(":")[0].toLowerCase().trim();
+    const allowedFromEnv = (process.env.ADMIN_ALLOWED_HOSTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
     const isAdminDomain =
       ["imeshmain2.youuhost.com", "3.25.55.57", "18.141.224.63", "localhost", "127.0.0.1"].includes(host) ||
       host.startsWith("imeshmain2.") ||
       host.startsWith("admin.") ||
       host.endsWith(".ondigitalocean.app") ||
       host.endsWith(".localhost") ||
+      allowedFromEnv.includes(host) ||
       /^\d+\.\d+\.\d+\.\d+$/.test(host);
 
-    if (isAdmin && (isAdminDomain || referer.includes("/imeshadmindashbord"))) {
+    if (isAdmin && isAdminDomain) {
       return next();
     }
 
@@ -278,12 +260,14 @@ export async function maintenanceShieldMiddleware(req: Request, res: Response, n
     const isAlwaysAllowed =
       path.startsWith("/api/system/maintenance-status") ||
       path.startsWith("/api/admin/") ||
-      path.startsWith("/api/login") ||
+      path === "/api/login" ||
+      path === "/api/logout" ||
       path.startsWith("/api/auth/login") ||
       path.startsWith("/api/auth/logout") ||
       path.startsWith("/api/auth/user") ||
       path.startsWith("/api/auth/customer/") ||
       path.startsWith("/imeshadmindashbord") ||
+      path === "/login" ||
       path.startsWith("/docs") ||
       path.startsWith("/api-docs") ||
       path.startsWith("/openapi.json") ||

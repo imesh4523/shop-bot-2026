@@ -586,7 +586,11 @@ export class GeminiService {
     try {
       const res = await fetch("https://redeem.serviceactivation.in/api/v1/status", {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: {
+          Accept: "application/json",
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache",
+        },
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -662,6 +666,8 @@ export class GeminiService {
       }
 
       const cdk = await this.getAnyActivePartnerCdk().catch(() => null);
+      let subcriptionOnlineUp = false;
+
       if (cdk) {
         try {
           const r = await this.upstreamRequest("GET", "/queue", { cdk, timeoutMs: 4000 });
@@ -683,6 +689,29 @@ export class GeminiService {
           }
         } catch (err: any) {
           if (
+            err instanceof UpstreamApiError &&
+            (err.errorCode === "maintenance" || err.errorCode === "upstream_unavailable" || err.status >= 500)
+          ) {
+            cachedQueue = { data: null, fetchedAt: Date.now() };
+            const snap = {
+              httpStatus: 503,
+              payload: { error: "unavailable", msg: { code: "unavailable" } },
+              fetchedAt: Date.now(),
+            };
+            warmPortalStatus = snap;
+            return snap;
+          }
+        }
+      } else {
+        // Even before a Partner Key is stored, probe Partner API /queue directly:
+        // 401 invalid_cdk proves subcription.online is ONLINE; 503/5xx/network proves upstream maintenance.
+        try {
+          await this.upstreamRequest("GET", "/queue", { timeoutMs: 3500 });
+          subcriptionOnlineUp = true;
+        } catch (err: any) {
+          if (err instanceof UpstreamApiError && err.status === 401) {
+            subcriptionOnlineUp = true;
+          } else if (
             err instanceof UpstreamApiError &&
             (err.errorCode === "maintenance" || err.errorCode === "upstream_unavailable" || err.status >= 500)
           ) {
@@ -726,6 +755,20 @@ export class GeminiService {
             notice_id: cfg.noticeId || j.notice_id || null,
             queue: qObj,
           }),
+          fetchedAt: Date.now(),
+        };
+        warmPortalStatus = snap;
+        return snap;
+      }
+
+      // Partner API subcription.online responded ONLINE (401 valid key check) -> stay operational & auto-sync
+      if (subcriptionOnlineUp) {
+        refMissStreak = 0;
+        const local = await this.getLocalActiveQueueCounts();
+        cachedQueue = { data: local, fetchedAt: Date.now() };
+        const snap = {
+          httpStatus: 200,
+          payload: buildOkPayload({ queue: { waiting: local.queued, processing: local.subscribing } }),
           fetchedAt: Date.now(),
         };
         warmPortalStatus = snap;

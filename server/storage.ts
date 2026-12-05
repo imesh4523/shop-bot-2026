@@ -294,18 +294,20 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    const email = process.env.ADMIN_EMAIL || "admin@shopeefy.com";
-    const password = process.env.ADMIN_PASSWORD || "admin123";
-    const existing = await this.getUserByEmail(email);
-    if (!existing) {
-      const hashedPassword = await bcrypt.hash(password, 10);
-      await db.insert(users).values({
-        email,
-        password: hashedPassword,
-        firstName: "Admin",
-        lastName: "User"
-      });
-      console.log(`✅ Admin user initialized successfully! Email: ${email} | Password: ${password}`);
+    const email = process.env.ADMIN_EMAIL;
+    const password = process.env.ADMIN_PASSWORD;
+    if (email && password) {
+      const existing = await this.getUserByEmail(email);
+      if (!existing) {
+        const hashedPassword = await bcrypt.hash(password, 10);
+        await db.insert(users).values({
+          email,
+          password: hashedPassword,
+          firstName: "Admin",
+          lastName: "User"
+        });
+        console.log(`✅ Admin user initialized successfully! Email: ${email}`);
+      }
     }
   }
 

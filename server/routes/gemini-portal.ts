@@ -14,6 +14,7 @@ import {
   normalizeKeyInput,
   hashGeminiKey,
 } from "../gemini-service";
+import { getClientIp } from "../security-shield";
 
 function resolveGeminiPortalDir(): string {
   const candidates = [
@@ -56,8 +57,33 @@ function sendPortalError(res: Response, err: unknown) {
     if (err.data?.rows) payload.rows = err.data.rows;
     return res.status(err.status >= 400 && err.status < 600 ? err.status : 400).json(payload);
   }
-  const message = err instanceof Error ? err.message : "Service unavailable";
-  return res.status(503).json({ error: "unavailable", msg: { code: "unavailable" }, message });
+  const rawMsg = err instanceof Error ? err.message : "Service unavailable";
+  const isInternal = /postgres|psql|doadmin|ondigitalocean|econnrefused|relation\s+"|column\s+"|sql|drizzle|25060/i.test(rawMsg);
+  return res.status(503).json({
+    error: "unavailable",
+    msg: { code: "unavailable" },
+    message: isInternal ? "Service temporarily unavailable" : rawMsg,
+  });
+}
+
+// Per-IP sliding-window brute-force limiter for Gemini Portal key checking & order endpoints
+const portalRateMap = new Map<string, { count: number; resetAt: number }>();
+function portalRateLimit(maxPerMinute: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const rawIp = getClientIp(req);
+    const bucketKey = `${rawIp}:${req.path}`;
+    const now = Date.now();
+    const rec = portalRateMap.get(bucketKey);
+    if (!rec || now > rec.resetAt) {
+      portalRateMap.set(bucketKey, { count: 1, resetAt: now + 60_000 });
+      return next();
+    }
+    rec.count += 1;
+    if (rec.count > maxPerMinute) {
+      return res.status(429).json({ error: "rate_limited", retry: Math.max(1, Math.ceil((rec.resetAt - now) / 1000)) });
+    }
+    next();
+  };
 }
 
 export function registerGeminiRoutes(
@@ -133,7 +159,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/key", async (req, res) => {
+  portalApi.post("/key", portalRateLimit(60), async (req, res) => {
     try {
       const cfg = await GeminiService.getConfig();
       if (cfg.maintenance) {
@@ -150,7 +176,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/orders", async (req, res) => {
+  portalApi.post("/orders", portalRateLimit(30), async (req, res) => {
     try {
       const cfg = await GeminiService.getConfig();
       if (cfg.maintenance) {
@@ -253,7 +279,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/keys/check", async (req, res) => {
+  portalApi.post("/keys/check", portalRateLimit(25), async (req, res) => {
     try {
       const keys = Array.isArray(req.body?.keys) ? req.body.keys : [];
       if (!keys.length || keys.length > 200) {
@@ -269,7 +295,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/orders/batch", async (req, res) => {
+  portalApi.post("/orders/batch", portalRateLimit(15), async (req, res) => {
     try {
       const cfg = await GeminiService.getConfig();
       if (cfg.maintenance) return res.status(503).json({ error: "unavailable" });
@@ -298,7 +324,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/keys/merge", async (req, res) => {
+  portalApi.post("/keys/merge", portalRateLimit(15), async (req, res) => {
     try {
       const cfg = await GeminiService.getConfig();
       if (cfg.maintenance) return res.status(503).json({ error: "unavailable" });

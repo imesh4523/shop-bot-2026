@@ -165,14 +165,20 @@ async function startServer() {
       });
     }
 
-    // Global Final Error Boundary Handler (Never drop connection on Cloudflare)
+    // Global Final Error Boundary Handler (Sanitize internal DB/infra errors to prevent info leakage)
     app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
       const status = err.status || err.statusCode || 500;
-      const message = err.message || "Internal Server Error";
+      const rawMessage = String(err.message || "Internal Server Error");
+      const leaksInternal =
+        status >= 500 ||
+        /postgres|psql|doadmin|ondigitalocean|econnrefused|relation\s+"|column\s+"|syntax\s+error|sql|drizzle|25060/i.test(
+          rawMessage,
+        );
+      const safeMessage = leaksInternal ? "Internal Server Error" : rawMessage;
 
       if (!res.headersSent) {
         res.setHeader("Content-Type", "application/json; charset=utf-8");
-        res.status(status).json({ message, status });
+        res.status(status).json({ message: safeMessage, status });
       }
     });
   } catch (error) {

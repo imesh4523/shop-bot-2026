@@ -36,7 +36,7 @@ export default function LoginPage() {
   });
 
   if (!isLoading && user) {
-    return <Redirect to="/" />;
+    return <Redirect to="/imeshadmindashbord" />;
   }
 
   const onSubmit = async (data: LoginForm) => {
