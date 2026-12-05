@@ -21,18 +21,14 @@ Scroll down and choose Authenticator.
 Press “Set up authenticator”, then “Can’t scan it?”.
 
 6
-00:00:22.230 --> 00:00:27.580
+00:00:22.230 --> 00:00:27.000
 Copy the 32-character key.
 
 7
-00:00:27.580 --> 00:00:35.810
-Paste it into the 2FA key field on our site: the 6-digit code Google asks for appears below it.
-
-8
-00:00:35.810 --> 00:00:45.730
+00:00:27.000 --> 00:00:35.730
 Back in Google, press Next, type that code and press Verify.
 
-9
-00:00:45.730 --> 00:00:49.230
+8
+00:00:35.730 --> 00:00:39.200
 Done: the authenticator app is set up.
 

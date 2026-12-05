@@ -69,9 +69,8 @@
       'Open your Google Account from the profile picture and go to Security and sign-in.',
       'Open 2-Step Verification, scroll down and choose Authenticator.',
       'Press “Set up authenticator”, then “Can’t scan it?”.',
-      'Google shows a 32-character key. Copy it — this is the 2FA key our form needs.',
-      'Paste it into the 2FA key field on our site: the 6-digit code Google asks for appears right below it.',
-      'Back in Google, press Next, type that code and press Verify. The authenticator is set up.',
+      'Copy the 32-character key if needed for your authenticator app.',
+      'Back in Google, press Next, type that 6-digit code and press Verify. The authenticator is set up.',
     ],
     2: [
       'On the 2-Step Verification page, press “Turn on 2-Step Verification”.',
