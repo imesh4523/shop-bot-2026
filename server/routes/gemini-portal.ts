@@ -12,6 +12,8 @@ import {
   mapTaskToPortalJson,
   mapUpstreamErrorCode,
   normalizeKeyInput,
+  normalizeBackupCode,
+  isValidPortalEmail,
   hashGeminiKey,
 } from "../gemini-service";
 import { getClientIp } from "../security-shield";
@@ -192,7 +194,9 @@ export function registerGeminiRoutes(
       }
 
       const acct = Array.isArray(req.body?.accounts) ? req.body.accounts[0] : null;
-      if (!acct || !acct.email || !acct.password) {
+      const email = String(acct?.email || "").trim();
+      const rawPassword = typeof acct?.password === "string" ? acct.password : "";
+      if (!acct || !isValidPortalEmail(email) || !rawPassword.trim() || rawPassword.length > 512) {
         return res.status(400).json({ error: "bad_request", msg: { code: "bad_request" } });
       }
 
@@ -201,15 +205,15 @@ export function registerGeminiRoutes(
         : Array.isArray(req.body?.codes)
           ? req.body.codes
           : [];
-      const codes = rawCodes.map((c: any) => String(c || "").replace(/[\s-]+/g, ""));
+      const codes = rawCodes.map((c: any) => normalizeBackupCode(c));
       if (codes.length < 2 || !/^\d{8}$/.test(codes[0]) || !/^\d{8}$/.test(codes[1]) || codes[0] === codes[1]) {
         return res.status(400).json({ error: "backup_bad", msg: { code: "backup_bad" } });
       }
 
       const result = await GeminiService.submitPortalOrder({
         key,
-        email: String(acct.email),
-        password: String(acct.password),
+        email,
+        password: rawPassword,
         method: "backup",
         codes: [codes[0], codes[1]],
       });

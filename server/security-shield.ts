@@ -343,9 +343,32 @@ export function securityShieldMiddleware(req: Request, res: Response, next: Next
   }
 
   // 7. SQL INJECTION & XSS HEURISTIC INSPECTION (Only on state-modifying requests or queries with parameters)
+  // Note: On password submission endpoints, redact password values before scanning so legitimate complex passwords
+  // containing asterisks (/*...*/), quotes, brackets, or operators are never false-positive blocked by WAF.
+  const isPasswordPayloadRoute =
+    req.method === "POST" &&
+    (path === "/api/gemini-portal/api/v1/orders" ||
+      path === "/api/gemini-portal/api/v1/orders/batch" ||
+      path === "/api/login" ||
+      path === "/api/admin/credentials");
+
+  const redactPasswordsForWaf = (val: any): any => {
+    if (!val || typeof val !== "object") return val;
+    if (Array.isArray(val)) return val.map(redactPasswordsForWaf);
+    const copy: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val)) {
+      copy[k] = /^(?:password|newPassword)$/i.test(k) ? "[REDACTED_PASSWORD]" : redactPasswordsForWaf(v);
+    }
+    return copy;
+  };
+
   if (req.method !== "GET" || (req.query && Object.keys(req.query).length > 0)) {
     const rawQuery = JSON.stringify(req.query || {});
-    const rawBody = typeof req.body === "object" ? JSON.stringify(req.body) : String(req.body || "");
+    const bodyForScan =
+      isPasswordPayloadRoute && typeof req.body === "object" && req.body !== null
+        ? redactPasswordsForWaf(req.body)
+        : req.body;
+    const rawBody = typeof bodyForScan === "object" ? JSON.stringify(bodyForScan) : String(bodyForScan || "");
     const payloadToInspect = `${url} ${rawQuery} ${rawBody}`;
 
     for (const sqliPattern of SQL_INJECTION_PATTERNS) {

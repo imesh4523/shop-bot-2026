@@ -510,7 +510,7 @@ const FIELD_RULE = {
   cdk: keyRule,
   histCdk: keyRule,
   acEmail: (v) => { const e = v.trim(); return !e ? 'k_need_email' : (goodEmail(e) ? '' : 'k_bad_email'); },
-  acPass: (v) => (!v.trim() ? 'k_need_pass' : (v.includes('----') ? 'k_bad_pass' : '')),
+  acPass: (v) => (!v.trim() ? 'k_need_pass' : (v.includes('----') && v.includes('@') ? 'k_bad_pass' : '')),
   // the backup codes (KS2): 8 digits each (spaces / dashes as Google prints them are fine); "two different" is the
   // second box's rule, checked against the first
   acCode1: (v) => { const c = cleanCode(v); return !c ? 'k_need_codes' : (/^\d{8}$/.test(c) ? '' : 'k_bad_code'); },
@@ -1530,7 +1530,7 @@ const asciiDigits = (v) => String(v || '').replace(/\p{Nd}/gu, (ch) => {
   while (st > 0 && /\p{Nd}/u.test(String.fromCodePoint(st - 1))) st--;
   return String((cp - st) % 10);
 });
-const cleanCode = (v) => asciiDigits(v).replace(/[\s-]+/g, '');
+const cleanCode = (v) => asciiDigits(v).replace(/[\s\u2010-\u2015\u2212\u200b-\u200d\u2060\ufeff-]+/g, '');
 const codeVals = () => [cleanCode($('#acCode1').value), cleanCode($('#acCode2').value)];
 function checkCodes() {
   const tip = $('#tip2fa');

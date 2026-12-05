@@ -86,6 +86,25 @@ export function normalizeKeyInput(raw: unknown): string {
     .replace(/[\u200b-\u200d\u2060\ufeff]/g, "");
 }
 
+export function normalizeBackupCode(raw: unknown): string {
+  // Convert Unicode decimal digits (\p{Nd}) to ASCII 0-9 and strip spaces, all Unicode dashes, and invisible chars
+  const ascii = String(raw ?? "").replace(/\p{Nd}/gu, (ch) => {
+    const cp = ch.codePointAt(0) ?? 48;
+    if (cp < 128) return ch;
+    let st = cp;
+    while (st > 0 && /\p{Nd}/u.test(String.fromCodePoint(st - 1))) st--;
+    return String((cp - st) % 10);
+  });
+  return ascii
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\s\u200b-\u200d\u2060\ufeff-]+/g, "");
+}
+
+export function isValidPortalEmail(raw: unknown): boolean {
+  const e = String(raw ?? "").trim();
+  return e.length > 0 && e.length <= 254 && /^[^\s@]{1,128}@[^\s@]{1,125}\.[^\s@]{2,}$/.test(e) && !/[:|,;]/.test(e);
+}
+
 export function hashGeminiKey(key: string): string {
   return crypto
     .createHmac("sha256", GEMINI_PEPPER)
@@ -2164,16 +2183,22 @@ export class GeminiService {
           continue;
         }
       }
-      const codes = Array.isArray(r.codes) ? r.codes.map((x: any) => String(x || "").replace(/[\s-]+/g, "")) : [];
+      const codes = Array.isArray(r.codes) ? r.codes.map((x: any) => normalizeBackupCode(x)) : [];
       if (codes.length < 2 || !/^\d{8}$/.test(codes[0]) || !/^\d{8}$/.test(codes[1]) || codes[0] === codes[1]) {
         badRows.push({ line, code: "backup_bad" });
+        continue;
+      }
+      const cleanEmail = String(r.email || "").trim();
+      const rawPassword = String(r.password ?? "");
+      if (!isValidPortalEmail(cleanEmail) || !rawPassword.trim() || rawPassword.length > 512) {
+        badRows.push({ line, code: "bad_request" });
         continue;
       }
       resolvedRows.push({
         line,
         resolved,
-        email: String(r.email || "").trim(),
-        password: String(r.password || ""),
+        email: cleanEmail,
+        password: rawPassword,
         isBackup: true,
         codes: [codes[0], codes[1]],
       });
