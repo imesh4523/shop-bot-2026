@@ -75990,7 +75990,7 @@ function le() {
   var h2 = l2.getContext("2d");
   h2.fillStyle = "#fff", h2.fillRect(0, 0, l2.width, l2.height);
   var f2 = { ignoreMouse: true, ignoreAnimation: true, ignoreDimensions: true }, d2 = this;
-  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-DFwVPRFO.js"), true ? [] : void 0)).catch(function(t4) {
+  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-DxDq-qqk.js"), true ? [] : void 0)).catch(function(t4) {
     return Promise.reject(new Error("Could not load canvg: " + t4));
   }).then(function(t4) {
     return t4.default ? t4.default : t4;
@@ -142499,10 +142499,10 @@ function buildCrystalSprite(variant, isDark) {
       r2.addColorStop(0.45, "rgba(224,242,254,0.55)");
       r2.addColorStop(1, "rgba(224,242,254,0)");
     } else {
-      r2.addColorStop(0, "rgba(255,255,255,0.98)");
-      r2.addColorStop(0.45, "rgba(155,200,245,0.85)");
-      r2.addColorStop(0.8, "rgba(88,146,222,0.45)");
-      r2.addColorStop(1, "rgba(88,146,222,0)");
+      r2.addColorStop(0, "rgba(56,152,236,0.92)");
+      r2.addColorStop(0.45, "rgba(125,211,252,0.68)");
+      r2.addColorStop(0.85, "rgba(186,230,253,0.22)");
+      r2.addColorStop(1, "rgba(186,230,253,0)");
     }
     g2.fillStyle = r2;
     g2.beginPath();
@@ -142543,16 +142543,19 @@ function buildCrystalSprite(variant, isDark) {
     }
   };
   if (!isDark) {
-    g2.strokeStyle = "rgba(88, 146, 222, 0.68)";
-    g2.lineWidth = (variant === 1 ? 2 : 2.2) + 1.5;
+    g2.shadowColor = "rgba(125, 211, 252, 0.45)";
+    g2.shadowBlur = 3;
+    g2.strokeStyle = "rgba(56, 152, 236, 0.92)";
+    g2.lineWidth = variant === 1 ? 2.1 : 2.3;
+    traceArms();
+  } else {
+    g2.shadowColor = "rgba(125, 211, 252, 0.6)";
+    g2.shadowBlur = 4;
+    g2.strokeStyle = "rgba(224, 242, 254, 0.96)";
+    g2.lineWidth = variant === 1 ? 2 : 2.2;
     traceArms();
   }
-  g2.shadowColor = isDark ? "rgba(186, 230, 253, 0.55)" : "rgba(88, 146, 222, 0.35)";
-  g2.shadowBlur = isDark ? 4 : 2;
-  g2.strokeStyle = isDark ? "rgba(248, 252, 255, 0.96)" : "rgba(255, 255, 255, 0.98)";
-  g2.lineWidth = variant === 1 ? 2 : 2.2;
-  traceArms();
-  g2.fillStyle = isDark ? "rgba(255, 255, 255, 0.95)" : "rgba(240, 248, 255, 0.98)";
+  g2.fillStyle = isDark ? "rgba(224, 242, 254, 0.98)" : "rgba(186, 230, 253, 0.98)";
   g2.beginPath();
   g2.arc(0, 0, 2.2, 0, Math.PI * 2);
   g2.fill();

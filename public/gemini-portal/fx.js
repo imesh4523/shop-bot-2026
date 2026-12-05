@@ -150,10 +150,10 @@
     if (variant === 3) {
       var rg = g.createRadialGradient(0, 0, 0, 0, 0, 10);
       if (isLight) {
-        rg.addColorStop(0, 'rgba(255,255,255,0.98)');
-        rg.addColorStop(0.45, 'rgba(155,200,245,0.85)');
-        rg.addColorStop(0.8, 'rgba(88,146,222,0.45)');
-        rg.addColorStop(1, 'rgba(88,146,222,0)');
+        rg.addColorStop(0, 'rgba(56,152,236,0.92)');
+        rg.addColorStop(0.45, 'rgba(125,211,252,0.68)');
+        rg.addColorStop(0.85, 'rgba(186,230,253,0.22)');
+        rg.addColorStop(1, 'rgba(186,230,253,0)');
       } else {
         rg.addColorStop(0, 'rgba(255,255,255,0.95)');
         rg.addColorStop(0.45, 'rgba(224,242,254,0.55)');
@@ -195,17 +195,20 @@
     }
 
     if (isLight) {
-      g.strokeStyle = 'rgba(88,146,222,0.68)';
-      g.lineWidth = (variant === 1 ? 2.0 : 2.2) + 1.5;
+      g.shadowColor = 'rgba(125,211,252,0.45)';
+      g.shadowBlur = 3;
+      g.strokeStyle = 'rgba(56,152,236,0.92)';
+      g.lineWidth = variant === 1 ? 2.1 : 2.3;
+      traceArms();
+    } else {
+      g.shadowColor = 'rgba(125,211,252,0.6)';
+      g.shadowBlur = 4;
+      g.strokeStyle = 'rgba(224,242,254,0.96)';
+      g.lineWidth = variant === 1 ? 2.0 : 2.2;
       traceArms();
     }
-    g.shadowColor = isLight ? 'rgba(88,146,222,0.35)' : 'rgba(186,230,253,0.55)';
-    g.shadowBlur = isLight ? 2 : 4;
-    g.strokeStyle = isLight ? 'rgba(255,255,255,0.98)' : 'rgba(248,252,255,0.96)';
-    g.lineWidth = variant === 1 ? 2.0 : 2.2;
-    traceArms();
 
-    g.fillStyle = isLight ? 'rgba(240,248,255,0.98)' : 'rgba(255,255,255,0.95)';
+    g.fillStyle = isLight ? 'rgba(186,230,253,0.98)' : 'rgba(224,242,254,0.98)';
     g.beginPath(); g.arc(0, 0, 2.2, 0, Math.PI * 2); g.fill();
     return c;
   }
