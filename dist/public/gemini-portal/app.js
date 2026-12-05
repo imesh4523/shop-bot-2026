@@ -21,6 +21,22 @@ const ls = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
   del: (k) => { try { localStorage.removeItem(k); } catch {} },
 };
+/* Strict per-link browser storage namespace: a branded /service-activation-gemini-com-YH-... link NEVER writes
+   to or reads from global gem_key / gem_track, preventing any code sharing across links on the same browser. */
+const LINK_SCOPE = (() => {
+  const p = String(location.pathname || '').replace(/\/+$/, '');
+  let m = /^\/service-activation-gemini-com-(.+)$/i.exec(p);
+  if (!m) m = /^\/service-activation-gemini-com\/([^/]+)$/i.exec(p);
+  if (!m) return '';
+  try {
+    const clean = decodeURIComponent(m[1]).replace(/\s+/g, '').replace(/[‐-―−]/g, '-').replace(/[\u200b-\u200d\u2060\ufeff]/g, '');
+    return /^[A-Za-z0-9_.-]{4,120}$/.test(clean) ? clean.toLowerCase() : '';
+  } catch { return ''; }
+})();
+const KEY_LS = LINK_SCOPE ? ('gem_link_key_' + LINK_SCOPE) : 'gem_key';
+const KEY_SS = LINK_SCOPE ? ('gem_link_ss_' + LINK_SCOPE) : 'gem_key';
+const TRACK_SS = LINK_SCOPE ? ('gem_track_link_' + LINK_SCOPE) : 'gem_track';
+const BATCH_SS = LINK_SCOPE ? ('gem_batch_link_' + LINK_SCOPE) : 'gem_batch';
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 /* haptics only after the visitor has touched the page (a #cdk= link checks the key on load; Chrome logs an error otherwise) */
 const buzz = (p) => {
@@ -711,21 +727,24 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   // the queue numbers in words (phones show only the two numbers; every width can ask)
   $('#hq').addEventListener('click', explainQueue);
-  // Client link path token (/service-activation-gemini-com-YH-...) or #cdk= link persists permanently in localStorage
+  // Client link path token (/service-activation-gemini-com-YH-...) persists strictly inside its own link bucket;
+  // base portal (/service-activation-gemini-com) never restores any YH-... client link token from shared storage.
+  if (!LINK_SCOPE) {
+    if (/^YH-/i.test(normKey(ls.get('gem_key') || ''))) ls.del('gem_key');
+    if (/^YH-/i.test(normKey(ss.get('gem_key') || ''))) ss.set('gem_key', null);
+  }
   const pathTok = takePathToken();
-  const deep = pathTok || takeDeepLink();
-  const pathSaveKey = 'gem_link_key_' + String(location.pathname || '/');
-  const saved = normKey((pathTok ? '' : ls.get(pathSaveKey)) || ls.get('gem_key') || ss.get('gem_key'));
+  const deep = pathTok || (!LINK_SCOPE ? takeDeepLink() : '');
+  const saved = LINK_SCOPE ? '' : normKey(ls.get(KEY_LS) || ss.get(KEY_SS));
   if (deep) {
-    ss.set('gem_key', deep);
-    ls.set('gem_key', deep);
-    if (pathTok) ls.set(pathSaveKey, deep);
+    ss.set(KEY_SS, deep);
+    if (LINK_SCOPE || !/^YH-/i.test(deep)) ls.set(KEY_LS, deep);
     setVal($('#cdk'), deep);
     verifyCard();
   }
   else if (saved && isKey(saved)) { setVal($('#cdk'), saved); verifyCard({ quiet: true, restoring: true }); }
-  else if (saved) { ss.set('gem_key', null); ls.del('gem_key'); }   // a key saved before the shape rule: never sent
-  addEventListener('hashchange', () => { const k = takeDeepLink(); if (k) putKey(k); });
+  else if (saved) { ss.set(KEY_SS, null); ls.del(KEY_LS); }   // a key saved before the shape rule: never sent
+  addEventListener('hashchange', () => { if (!LINK_SCOPE) { const k = takeDeepLink(); if (k) putKey(k); } });
   syncLive();
 });
 let touched = false;                                     // the visitor has pressed or typed something on this page
@@ -1381,8 +1400,8 @@ function normCard(r) {
 function unbindKey() {
   state.key = ''; state.card = null;
   state.retryOf = '';                                    // "Try again" belongs to an order of the key that was checked
-  ss.set('gem_key', null);
-  ls.del('gem_key');
+  ss.set(KEY_SS, null);
+  ls.del(KEY_LS);
   $('.keyrow').classList.remove('verified');
   $('#balanceWrap').hidden = true;
   stopLive();
@@ -1400,7 +1419,7 @@ async function verifyCard({ quiet = false, restoring = false } = {}) {
   if (key !== input.value) setVal(input, key);
   const why = keyRule(key);
   if (why) {                                             // empty or not a key's shape: nothing is sent
-    if (restoring) { setVal(input, ''); ss.set('gem_key', null); ls.del('gem_key'); } else markBad(input, why);
+    if (restoring) { setVal(input, ''); ss.set(KEY_SS, null); ls.del(KEY_LS); } else markBad(input, why);
     return false;
   }
   const isBrandedLinkKey = /^YH-/i.test(key);
@@ -1422,9 +1441,9 @@ async function verifyCard({ quiet = false, restoring = false } = {}) {
       state.key = key; state.card = c;
       recheckKey = false;
       clearMark(input);
-      ss.set('gem_key', key);
-      ls.set('gem_key', key);
-      if (takePathToken()) ls.set('gem_link_key_' + String(location.pathname || '/'), key);
+      ss.set(KEY_SS, key);
+      if (LINK_SCOPE || !/^YH-/i.test(key)) ls.set(KEY_LS, key);
+      else ls.del('gem_key');
       $('.keyrow').classList.add('verified');
       renderBalance(!prev || changed);
       updateEstimate();
@@ -1437,7 +1456,7 @@ async function verifyCard({ quiet = false, restoring = false } = {}) {
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'bad_key') {   // the server's own shape check: the same message as ours
-        if (restoring) { setVal(input, ''); ss.set('gem_key', null); ls.del('gem_key'); } else markBad(input, 'k_bad_key');
+        if (restoring) { setVal(input, ''); ss.set(KEY_SS, null); ls.del(KEY_LS); } else markBad(input, 'k_bad_key');
         return false;
       }
       if (e instanceof ApiError && e.code === 'key_merged') {   // (audit X1) merged into a new key here: as an unknown key
@@ -2180,7 +2199,7 @@ const TRACK_MAX = 200, TRACK_EVERY = 2000;           // owner 4 Dec: open orders
 const trk = { items: new Map(), timer: 0, busy: false, fails: 0, shown: 6, rot: 0, legacy: false };
 function initTrack() {
   let arr = [];
-  try { arr = JSON.parse(ss.get('gem_track') || '[]'); } catch { arr = []; }
+  try { arr = JSON.parse(ss.get(TRACK_SS) || '[]'); } catch { arr = []; }
   if (Array.isArray(arr)) for (const e of arr.slice(0, TRACK_MAX)) {
     if (!e || !ID_RE.test(String(e.id || ''))) continue;
     trk.items.set(String(e.id), { id: String(e.id), hint: cleanHint(e.hint), email: String(e.email || '').slice(0, 254),
@@ -2202,7 +2221,7 @@ function initTrack() {
 }
 const entryState = (e) => (e.o ? e.o.state : (e.st || '_load'));
 function trackSave() {
-  ss.set('gem_track', trk.items.size
+  ss.set(TRACK_SS, trk.items.size
     ? JSON.stringify([...trk.items.values()].map(e => ({ id: e.id, hint: e.hint, email: e.email, st: e.o ? e.o.state : (e.st || '') })))
     : null);
 }
@@ -2627,7 +2646,7 @@ async function loadHistory({ keep = false } = {}) {
 async function clearSavedData() {
   const ok = await confirmBox(t('clear_title'), t('clear_text'), t('clear_ok'));
   if (!ok) return;
-  ['gem_key', 'gem_track', 'gem_batch'].forEach(k => { ss.set(k, null); ls.del(k); });
+  [KEY_LS, KEY_SS, TRACK_SS, BATCH_SS].forEach(k => { ss.set(k, null); ls.del(k); });
   location.reload();
 }
 

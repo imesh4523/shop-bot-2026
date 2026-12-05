@@ -35,7 +35,11 @@
   var KEY_TTL = 5 * 60 * 1000;          // a key check is reused this long for the preview
   var BATCH_TTL = 2 * 3600 * 1000;      // the server keeps a batch 2 h
   var IDEM_TTL = 14 * 60 * 1000;        // the server honours a client id 15 min
-  var SS_BATCH = 'gem_batch';
+  var SS_BATCH = (function () {
+    var p = String(location.pathname || '').replace(/\/+$/, '');
+    var m = /^\/service-activation-gemini-com-(.+)$/i.exec(p) || /^\/service-activation-gemini-com\/([^/]+)$/i.exec(p);
+    return m ? ('gem_batch_link_' + m[1].toLowerCase()) : 'gem_batch';
+  })();
   /* live order states (POST /api/v1/orders/status). Bulk orders are full activations: they are done
      when 'activated'. 'link_ready' only ends a link-only order; on a full activation it is a step on
      the way, so it keeps being followed. No result link is ever read or shown. */

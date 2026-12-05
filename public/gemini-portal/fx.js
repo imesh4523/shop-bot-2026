@@ -130,27 +130,108 @@
   }
 })();
 
-/* 4. Smooth 60fps Christmas Mode snowfall engine (toggled live via CHRISTMAS_MODE) */
+/* 4. Smooth 60fps crystalline snowflake engine (toggled live via CHRISTMAS_MODE) */
 (function () {
   var canvas = document.getElementById('snowCanvas');
   if (!canvas || typeof canvas.getContext !== 'function') return;
   var ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  function buildCrystalSprite(variant, isLight) {
+    var s = 64, c = document.createElement('canvas');
+    c.width = s; c.height = s;
+    var g = c.getContext('2d');
+    if (!g) return c;
+    var mid = s / 2;
+    g.translate(mid, mid);
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+
+    if (variant === 3) {
+      var rg = g.createRadialGradient(0, 0, 0, 0, 0, 10);
+      if (isLight) {
+        rg.addColorStop(0, 'rgba(255,255,255,0.98)');
+        rg.addColorStop(0.45, 'rgba(155,200,245,0.85)');
+        rg.addColorStop(0.8, 'rgba(88,146,222,0.45)');
+        rg.addColorStop(1, 'rgba(88,146,222,0)');
+      } else {
+        rg.addColorStop(0, 'rgba(255,255,255,0.95)');
+        rg.addColorStop(0.45, 'rgba(224,242,254,0.55)');
+        rg.addColorStop(1, 'rgba(224,242,254,0)');
+      }
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.fill();
+      return c;
+    }
+
+    function traceArms() {
+      var armLen = 23;
+      for (var a = 0; a < 6; a++) {
+        g.save();
+        g.rotate((a * Math.PI) / 3);
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -armLen); g.stroke();
+
+        var b1Y = -armLen * 0.42, b1Len = variant === 2 ? 6.5 : 5.5;
+        g.beginPath();
+        g.moveTo(-b1Len * 0.72, b1Y - b1Len * 0.72);
+        g.lineTo(0, b1Y);
+        g.lineTo(b1Len * 0.72, b1Y - b1Len * 0.72);
+        g.stroke();
+
+        var b2Y = -armLen * 0.73, b2Len = variant === 0 ? 5.2 : 4.2;
+        g.beginPath();
+        g.moveTo(-b2Len * 0.72, b2Y - b2Len * 0.72);
+        g.lineTo(0, b2Y);
+        g.lineTo(b2Len * 0.72, b2Y - b2Len * 0.72);
+        g.stroke();
+
+        if (variant === 1) {
+          g.beginPath();
+          g.moveTo(-2.6, -armLen + 2.6); g.lineTo(0, -armLen); g.lineTo(2.6, -armLen + 2.6);
+          g.stroke();
+        }
+        g.restore();
+      }
+    }
+
+    if (isLight) {
+      g.strokeStyle = 'rgba(88,146,222,0.68)';
+      g.lineWidth = (variant === 1 ? 2.0 : 2.2) + 1.5;
+      traceArms();
+    }
+    g.shadowColor = isLight ? 'rgba(88,146,222,0.35)' : 'rgba(186,230,253,0.55)';
+    g.shadowBlur = isLight ? 2 : 4;
+    g.strokeStyle = isLight ? 'rgba(255,255,255,0.98)' : 'rgba(248,252,255,0.96)';
+    g.lineWidth = variant === 1 ? 2.0 : 2.2;
+    traceArms();
+
+    g.fillStyle = isLight ? 'rgba(240,248,255,0.98)' : 'rgba(255,255,255,0.95)';
+    g.beginPath(); g.arc(0, 0, 2.2, 0, Math.PI * 2); g.fill();
+    return c;
+  }
+
+  var darkSprites = [0, 1, 2, 3].map(function (v) { return buildCrystalSprite(v, false); });
+  var lightSprites = [0, 1, 2, 3].map(function (v) { return buildCrystalSprite(v, true); });
+
   var active = false, rafId = 0, flakes = [], lastTs = 0, w = 0, h = 0, dpr = 1;
 
   function makeFlake(randomY) {
-    var depth = 0.25 + Math.random() * 0.75;
+    var depth = 0.2 + Math.random() * 0.8;
+    var isSpeck = Math.random() < 0.36;
+    var variant = isSpeck ? 3 : Math.floor(Math.random() * 3);
     return {
       x: Math.random() * (w || window.innerWidth),
-      y: randomY ? Math.random() * (h || window.innerHeight) : -12 - Math.random() * 36,
-      r: 1.1 + depth * 2.4,
-      vy: 18 + depth * 36,
-      vx: (Math.random() - 0.5) * 10 * depth,
-      amp: 8 + depth * 18,
-      freq: 0.45 + Math.random() * 0.75,
+      y: randomY ? Math.random() * (h || window.innerHeight) : -20 - Math.random() * 48,
+      size: isSpeck ? 3.5 + depth * 4.5 : 8.5 + depth * 12.5,
+      vy: 18 + depth * 34,
+      vx: (Math.random() - 0.5) * 9 * depth,
+      amp: 7 + depth * 15,
+      freq: 0.4 + Math.random() * 0.65,
       phase: Math.random() * Math.PI * 2,
-      alpha: 0.35 + depth * 0.55,
+      rot: Math.random() * Math.PI * 2,
+      vrot: isSpeck ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.65),
+      alpha: isSpeck ? 0.3 + depth * 0.45 : 0.42 + depth * 0.46,
+      variant: variant
     };
   }
 
@@ -160,7 +241,7 @@
     dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
-    var want = Math.min(80, Math.max(36, Math.round((w * h) / 22000)));
+    var want = Math.min(72, Math.max(30, Math.round((w * h) / 24000)));
     while (flakes.length < want) flakes.push(makeFlake(true));
     if (flakes.length > want) flakes.length = want;
   }
@@ -172,6 +253,7 @@
       lastTs = now;
       var sec = now / 1000;
       var isLight = document.documentElement.dataset.theme === 'light';
+      var sprites = isLight ? lightSprites : darkSprites;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
@@ -179,25 +261,28 @@
         var f = flakes[i];
         f.y += f.vy * dt;
         f.x += (f.vx + Math.sin(sec * f.freq + f.phase) * f.amp) * dt;
-        if (f.y > h + 12) { flakes[i] = makeFlake(false); continue; }
-        if (f.x < -12) f.x = w + 10;
-        else if (f.x > w + 12) f.x = -10;
+        f.rot += f.vrot * dt;
+        if (f.y > h + 24) { flakes[i] = makeFlake(false); continue; }
+        if (f.x < -24) f.x = w + 20;
+        else if (f.x > w + 24) f.x = -20;
 
-        var g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.9);
-        if (isLight) {
-          g.addColorStop(0, 'rgba(255,255,255,' + Math.min(0.95, f.alpha + 0.15) + ')');
-          g.addColorStop(0.55, 'rgba(125,211,252,' + (f.alpha * 0.65) + ')');
-          g.addColorStop(1, 'rgba(125,211,252,0)');
+        var edgeFade = 1;
+        if (f.y < 28) edgeFade = Math.max(0, (f.y + 18) / 46);
+        else if (f.y > h - 44) edgeFade = Math.max(0, (h + 16 - f.y) / 60);
+
+        ctx.globalAlpha = f.alpha * edgeFade;
+        var sp = sprites[f.variant];
+        if (f.rot !== 0) {
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.rot);
+          ctx.drawImage(sp, -f.size / 2, -f.size / 2, f.size, f.size);
+          ctx.restore();
         } else {
-          g.addColorStop(0, 'rgba(255,255,255,' + f.alpha + ')');
-          g.addColorStop(0.55, 'rgba(219,234,254,' + (f.alpha * 0.55) + ')');
-          g.addColorStop(1, 'rgba(219,234,254,0)');
+          ctx.drawImage(sp, f.x - f.size / 2, f.y - f.size / 2, f.size, f.size);
         }
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r * 1.9, 0, Math.PI * 2);
-        ctx.fill();
       }
+      ctx.globalAlpha = 1;
     } else {
       lastTs = now;
     }
@@ -219,6 +304,7 @@
       if (!rafId) rafId = requestAnimationFrame(tick);
     } else {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      ctx.globalAlpha = 1;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }

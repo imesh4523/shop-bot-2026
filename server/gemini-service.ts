@@ -162,12 +162,9 @@ export function generateBrandedAccessKey(customTag?: string): string {
   return `YH-${seg1}-${seg2}-${seg3}-${digits}`;
 }
 
-function makeTaskPublicId(upstreamTaskId?: number | null): string {
-  const suffix = randomAlphaNum(6).toUpperCase();
-  if (upstreamTaskId && Number.isFinite(upstreamTaskId)) {
-    return `GM-${upstreamTaskId}-${suffix}`;
-  }
-  return `GM-${Date.now().toString(36).toUpperCase()}-${suffix}`;
+function makeTaskPublicId(_upstreamTaskId?: number | null): string {
+  // Cryptographically random unguessable public ID (never reveals internal upstream sequential IDs)
+  return `GM-${randomAlphaNum(16).toUpperCase()}`;
 }
 
 function formatPortalTimestamp(d?: Date | string | null): string {
@@ -1634,6 +1631,7 @@ export class GeminiService {
     if (activeExisting.length) {
       throw new UpstreamApiError(409, "in_progress", "An activation for this account is already in progress.", {
         order: activeExisting[0].publicId,
+        localVerified: true,
       });
     }
 
@@ -1688,25 +1686,35 @@ export class GeminiService {
         return { uncertain: true, since: Math.floor(Date.now() / 1000) };
       }
 
-      // Check if we already stored this upstream task ID
-      const [existingTask] = await db
+      // Check upstream task ID across ALL tasks so a shared Partner CDK NEVER leaks or duplicates across client links
+      const existingByUpstream = await db
         .select()
         .from(geminiTasks)
-        .where(
-          and(
-            eq(geminiTasks.upstreamTaskId, Number(t.task_id)),
-            eq(geminiTasks.keyHash, resolved.keyHash),
-          ),
-        )
-        .limit(1);
+        .where(eq(geminiTasks.upstreamTaskId, Number(t.task_id)))
+        .limit(5);
 
-      if (existingTask) {
-        if (isDuplicate && ["success", "failed", "cancelled"].includes(existingTask.status)) {
+      const existingSameKey = existingByUpstream.find((r) => r.keyHash === resolved.keyHash);
+      if (existingSameKey) {
+        if (isDuplicate && ["success", "failed", "cancelled"].includes(existingSameKey.status)) {
           throw new UpstreamApiError(409, "dup_account", "This account already has a completed task on this key.", {
-            order: mapTaskToPortalJson(existingTask),
+            order: mapTaskToPortalJson(existingSameKey),
+            localVerified: true,
           });
         }
-        return { created: [{ id: existingTask.publicId, email: existingTask.email }], rejected: [] };
+        return { created: [{ id: existingSameKey.publicId, email: existingSameKey.email }], rejected: [] };
+      }
+
+      if (existingByUpstream.length > 0 || (isDuplicate && resolved.kind === "client_link")) {
+        // Task belongs to a different link or historical Partner CDK activation: strictly isolate and refund any link reservation
+        if (reservedLinkId) {
+          await this.releaseClientLinkUse(reservedLinkId);
+          reservedLinkId = null;
+        }
+        throw new UpstreamApiError(
+          409,
+          "dup_account",
+          "This Google account already has an activation record and cannot be resubmitted on this link.",
+        );
       }
 
       // Ensure direct Partner CDK is also persisted in gemini_partner_keys when a task is created
@@ -2159,7 +2167,7 @@ export class GeminiService {
       return { batch: existing.batchPublicId };
     }
 
-    const batchPublicId = `GMB-${randomAlphaNum(8).toUpperCase()}`;
+    const batchPublicId = `GMB-${randomAlphaNum(14).toUpperCase()}`;
     const resolvedRows: Array<{
       line: number;
       resolved: NonNullable<Awaited<ReturnType<typeof GeminiService.resolveKeyForPortal>>>;
@@ -2208,7 +2216,7 @@ export class GeminiService {
     }
 
     if (badRows.length) {
-      throw new UpstreamApiError(400, "bad_rows", "Validation failed on one or more rows", { rows: badRows });
+      throw new UpstreamApiError(400, "bad_rows", "Validation failed on one or more rows", { rows: badRows, localVerified: true });
     }
 
     // Reserve all client link credits atomically; roll back all if any fails
@@ -2219,6 +2227,7 @@ export class GeminiService {
           for (const lid of reservedLinkIds) await this.releaseClientLinkUse(lid);
           throw new UpstreamApiError(400, "bad_rows", "Insufficient credit on client link", {
             rows: [{ line: rr.line, code: "no_credit" }],
+            localVerified: true,
           });
         }
         reservedLinkIds.push(rr.resolved.clientLinkRow.id);
@@ -2257,6 +2266,23 @@ export class GeminiService {
       for (const rr of resolvedRows) {
         const ct = createdTasks.find((x: any) => Number(x.line) === rr.line);
         if (ct?.task_id) {
+          const existingUpstream = await db
+            .select()
+            .from(geminiTasks)
+            .where(eq(geminiTasks.upstreamTaskId, Number(ct.task_id)))
+            .limit(3);
+          const sameKey = existingUpstream.find((e) => e.keyHash === rr.resolved.keyHash);
+          if (sameKey) {
+            if (rr.resolved.clientLinkRow) await this.releaseClientLinkUse(rr.resolved.clientLinkRow.id);
+            savedRowsJson.push({ line: rr.line, state: "created", id: sameKey.publicId, code: "" });
+            continue;
+          }
+          if (existingUpstream.length > 0) {
+            // Never attach an upstream task belonging to another key/client link
+            if (rr.resolved.clientLinkRow) await this.releaseClientLinkUse(rr.resolved.clientLinkRow.id);
+            savedRowsJson.push({ line: rr.line, state: "rejected", id: "", code: "dup_account" });
+            continue;
+          }
           const publicId = makeTaskPublicId(Number(ct.task_id));
           await db.insert(geminiTasks).values({
             publicId,

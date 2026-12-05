@@ -55,8 +55,8 @@ function sendPortalError(res: Response, err: unknown) {
       msg: { code },
     };
     if (err.retryAfter) payload.retry = err.retryAfter;
-    if (err.data?.order) payload.order = err.data.order;
-    if (err.data?.rows) payload.rows = err.data.rows;
+    if (err.data?.localVerified === true && err.data?.order) payload.order = err.data.order;
+    if (err.data?.localVerified === true && err.data?.rows) payload.rows = err.data.rows;
     return res.status(err.status >= 400 && err.status < 600 ? err.status : 400).json(payload);
   }
   const rawMsg = err instanceof Error ? err.message : "Service unavailable";
@@ -134,6 +134,8 @@ export function registerGeminiRoutes(
       cachedIndexHtml = fs.readFileSync(indexPath, "utf8");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
       res.setHeader(
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
@@ -224,7 +226,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/orders/list", async (req, res) => {
+  portalApi.post("/orders/list", portalRateLimit(60), async (req, res) => {
     try {
       const key = normalizeKeyInput(req.body?.key);
       if (!key || key.length > 120 || !GEMINI_KEY_REGEX.test(key)) {
@@ -242,7 +244,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.get("/orders/:id", async (req, res) => {
+  portalApi.get("/orders/:id", portalRateLimit(60), async (req, res) => {
     try {
       const id = String(req.params.id || "");
       if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
@@ -256,7 +258,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/orders/status", async (req, res) => {
+  portalApi.post("/orders/status", portalRateLimit(120), async (req, res) => {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
       const orders = await GeminiService.getBatchPortalOrderStatus(ids);
@@ -266,7 +268,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.post("/cancel", async (req, res) => {
+  portalApi.post("/cancel", portalRateLimit(30), async (req, res) => {
     try {
       const id = String(req.body?.id || "");
       const key = normalizeKeyInput(req.body?.key);
@@ -317,7 +319,7 @@ export function registerGeminiRoutes(
     }
   });
 
-  portalApi.get("/orders/batch/:id", async (req, res) => {
+  portalApi.get("/orders/batch/:id", portalRateLimit(60), async (req, res) => {
     try {
       const id = String(req.params.id || "");
       const data = await GeminiService.getPortalBatch(id);
