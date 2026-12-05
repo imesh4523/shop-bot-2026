@@ -56,6 +56,7 @@ import AdminMaintenancePage from "@/pages/admin-maintenance-page";
 import MaintenancePage from "@/pages/maintenance-page";
 import ProductSlugsPage from "@/pages/product-slugs-page";
 import AdminApiCatalogPage from "@/pages/admin-api-catalog-page";
+import GeminiPage from "@/pages/gemini-page";
 import TermsPage from "@/pages/terms-page";
 import NotFound from "@/pages/not-found";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -79,9 +80,13 @@ function PageLoader() {
 function isAdminHost(): boolean {
   if (typeof window === "undefined") return true;
   const host = window.location.hostname.toLowerCase();
+  const allowedFromEnv = String(import.meta.env.VITE_ADMIN_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
   const isImeshAdmin = host === "imeshmain2.youuhost.com" || host.startsWith("imeshmain2.");
   const isLocalDev = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
-  return isImeshAdmin || isLocalDev;
+  return isImeshAdmin || isLocalDev || allowedFromEnv.includes(host);
 }
 
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
@@ -156,9 +161,9 @@ function DirectProductRouteHandler({ params }: { params?: { slug?: string } }) {
   const reservedSlugs = [
     "shop", "login", "docs", "api-docs", "terms", "terms-of-service", 
     "terms-and-conditions", "imeshadmindashbord", "api", "health", 
-    "admin", "cart", "orders", "profile", "wallet"
+    "admin", "cart", "orders", "profile", "wallet", "service-activation-gemini-com"
   ];
-  if (reservedSlugs.includes(rawSlug)) {
+  if (reservedSlugs.includes(rawSlug) || rawSlug.startsWith("service-activation-gemini-com-")) {
     return <NotFound />;
   }
 
@@ -237,6 +242,10 @@ function Router() {
       </Route>
 
       {/* Secret Admin Routes (/imeshadmindashbord/*) */}
+      <Route path="/imeshadmindashbord/gemini">
+        <ProtectedRoute component={GeminiPage} />
+      </Route>
+
       <Route path="/imeshadmindashbord">
         <ProtectedRoute component={Dashboard} />
       </Route>

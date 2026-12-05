@@ -1,0 +1,592 @@
+/* =========================================================================
+   Key tools (bulk redeem, key checker, Merge into a new key) - loaded on first use.
+   Built on the page's tokens and components (styles.css: --panel, --line, --fg,
+   .btn, .badge, .note-row, .modal, and the glass switch .gsw). Every rule is
+   scoped to .kt or the tools dialog; motion is transform/opacity only; hover is
+   gated by (hover: hover). Class-based and lean so the page's design layer can
+   restyle it.
+   ========================================================================= */
+.kt, .kt-modal {
+  /* the page's own lines (the deployed --line / --line-2), with fallbacks: the module never depends on a token a restyle may drop */
+  --kt-hair: var(--line, rgba(127, 127, 127, .14));
+  --kt-hair-2: var(--line-2, rgba(127, 127, 127, .24));
+}
+.kt { --kt-lh: 22px; --kt-fs: 13px; position: relative; color: var(--fg); }
+.kt-ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.kt-ico .kt-fill { fill: currentColor; stroke: none; }
+.kt .btn .kt-ico, .kt-modal .btn .kt-ico { width: 16px; height: 16px; }
+.kt .btn--primary .kt-ico.arrow { width: 17px; height: 17px; }
+.kt .btn.is-busy[disabled], .kt-modal .btn.is-busy[disabled] { opacity: .92; }
+.kt-spin { display: inline-block; width: 15px; height: 15px; }
+.kt-v { font-variant-numeric: tabular-nums; }
+[hidden].kt-sub, .kt [hidden] { display: none !important; }
+
+/* ------------------------------ head ------------------------------------ */
+.kt-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin: 16px 0; }
+.kt-top__text { flex: 1 1 280px; min-width: 0; }
+.kt-h { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: var(--fg); }
+.kt-lead { margin: 3px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--fg-2); }
+/* the tool switch IS the page's glass switch (.gsw / .gsw__ink / .gsw__b in styles.css): only its size is set here */
+.kt-sw { flex: none; display: inline-grid; min-width: 300px; }
+.kt-sw .gsw__b { padding-inline: 14px; white-space: nowrap; }
+.kt-sw .kt-ico { width: 15px; height: 15px; }
+.kt-sw .gsw__b[aria-pressed="true"] .kt-ico { color: var(--violet); }
+
+/* the page's .announce banner: amber for the service's own maintenance / pause, red (.is-bad) for our outage - the
+   same red "Service issue" state the page shows at the top (owner's maintenance switch, server stopped) */
+.kt-banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 11px 14px; border-radius: var(--r, 14px);
+  border: 1px solid rgba(242, 184, 75, .28); background: rgba(242, 184, 75, .07); color: var(--warn); font-size: 13.5px; line-height: 1.45;
+  animation: kt-in .35s var(--cine);
+}
+.kt-banner .kt-ico { width: 17px; height: 17px; }
+.kt-banner.is-bad { border-color: rgba(255, 107, 129, .3); background: rgba(255, 107, 129, .07); color: var(--bad); }
+
+/* ------------------------------ editors --------------------------------- */
+.kt-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 16px; align-items: start; }
+.kt-box { min-width: 0; }
+.kt-ed-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; min-width: 0; }
+.kt-ed-label { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; color: var(--fg); transition: color .2s; }
+.kt-ed-label > span { flex: none; }
+.kt-ed-label em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-weight: 400; font-size: 12px; color: var(--fg-3); }
+.kt-box--acc .kt-ed-label em { font-family: var(--mono); font-size: 11.5px; }
+/* Merge's "Keys to merge" hint (2 to 100, the separators) is longer: it goes under the title when it does not fit */
+.kt-box--src .kt-ed-label { flex-wrap: wrap; row-gap: 1px; overflow: visible; }
+.kt-box--src .kt-ed-label em { white-space: normal; overflow: visible; }
+/* one blue for the box titles of all four tabs (styles.css sets --focus-label and the same rule for Redeem / History) */
+.kt-box:focus-within .kt-ed-label, .kt-field:focus-within .kt-ed-label { color: var(--focus-label, var(--blue)); }
+/* a box marked invalid by a press (item 1e): its title is red while it is wrong, over the focus blue */
+.kt .kt-ed-label.is-bad, .kt .kt-box:focus-within .kt-ed-label.is-bad, .kt .kt-field:focus-within .kt-ed-label.is-bad { color: var(--bad); }
+.kt-count { flex: none; font: 500 11.5px var(--mono); color: var(--fg-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kt-count b { font-weight: 600; color: var(--fg-2); }
+.kt-count.is-over, .kt-count.is-over b { color: var(--bad); }
+
+/* the box looks like the page's .input (deployed): --field, a --line-2 border, the --r-sm radius, a --line-3 hover */
+.kt-ed {
+  position: relative; display: flex; min-width: 0;
+  border: 1px solid var(--kt-hair-2); border-radius: var(--r-sm, 11px); background: var(--field);
+  transition: border-color .2s;
+}
+@media (hover: hover) { .kt-ed:hover { border-color: var(--line-3, var(--kt-hair-2)); } }
+/* The focus ring (the page's var(--blue) border + var(--ring)) and the red "fix this" ring are one layer above the
+   box whose OPACITY fades: compositor-only, where a box-shadow transition repaints the whole box every frame. */
+.kt-ed::after {
+  content: ""; position: absolute; inset: -1px; z-index: 2; border: 1px solid var(--blue); border-radius: inherit; pointer-events: none;
+  box-shadow: var(--ring, 0 0 0 4px rgba(107, 140, 255, .16)); opacity: 0; transition: opacity .25s var(--ease);
+}
+.kt-ed:focus-within::after { opacity: 1; }
+.kt-ed.is-bad::after { border-color: var(--bad); box-shadow: 0 0 0 4px rgba(255, 107, 129, .12); opacity: 1; }
+.kt-ed.is-bad { animation: kt-shake .4s; }          /* one shake per press (tools.js restarts it), none under reduced motion */
+@keyframes kt-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+/* the inner parts round their own corners (the box itself does not clip, so its ring can sit outside it) */
+.kt-ed__gut { position: relative; flex: none; width: 38px; overflow: hidden; border-inline-end: 1px solid var(--kt-hair); background: rgba(255, 255, 255, .012);
+  border-radius: calc(var(--r-sm, 11px) - 1px) 0 0 calc(var(--r-sm, 11px) - 1px); }
+:root[data-theme="light"] .kt-ed__gut { background: rgba(15, 23, 42, .018); }
+.kt-ed__nums { position: absolute; top: 0; left: 0; right: 0; padding-top: 10px; will-change: transform; }
+.kt-ed__nums i {
+  position: relative; display: block; height: var(--kt-lh); padding-right: 9px; text-align: right;
+  font: 500 10.5px/var(--kt-lh) var(--mono); font-style: normal; color: var(--fg-3); opacity: .62; font-variant-numeric: tabular-nums;
+}
+.kt-ed__nums i::after { content: ""; position: absolute; top: 4px; bottom: 4px; right: -1px; width: 2px; border-radius: 2px; background: currentColor; opacity: 0; }
+.kt-ed__nums i.is-bad { color: var(--bad); opacity: 1; font-weight: 700; }
+.kt-ed__nums i.is-warn { color: var(--warn); opacity: 1; font-weight: 700; }
+.kt-ed__nums i.is-ok { color: var(--mint, var(--good)); opacity: .9; }
+:root[data-theme="light"] .kt-ed__nums i.is-ok { color: var(--good); }
+.kt-ed__nums i.is-bad::after, .kt-ed__nums i.is-warn::after { opacity: 1; }
+.kt-ed__nums i.is-ok::after { opacity: .55; }
+.kt-ed__ta {
+  display: block; flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border: 0; outline: none; background: transparent;
+  border-radius: 0 calc(var(--r-sm, 11px) - 1px) calc(var(--r-sm, 11px) - 1px) 0;
+  color: var(--fg); font: var(--kt-fs)/var(--kt-lh) var(--mono); letter-spacing: .01em; tab-size: 4;
+  white-space: pre; overflow-wrap: normal; overflow: auto; resize: vertical;
+  height: calc(var(--kt-lh) * 7 + 20px); min-height: calc(var(--kt-lh) * 3 + 20px); max-height: 70vh;
+}
+.kt-ed__ta::placeholder { color: var(--fg-3); opacity: .75; }
+.kt-box--chk .kt-ed__ta { height: calc(var(--kt-lh) * 6 + 20px); }
+.kt-box--src .kt-ed__ta { height: calc(var(--kt-lh) * 4 + 20px); }
+.kt-ed-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; margin-top: 4px; min-height: 30px; }
+.kt-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
+
+/* quiet text buttons (import, clear, guide, show all) */
+.kt-link {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 1px; border: 0; background: none;
+  color: var(--fg-3); font: 500 12.5px var(--font); cursor: pointer; white-space: nowrap; transition: color .2s;
+}
+.kt-link .kt-ico { width: 14px; height: 14px; }
+@media (hover: hover) { .kt-link:hover { color: var(--fg); } }
+.kt-link--guide { margin-inline-start: auto; color: var(--fg-2); }
+.kt-link--guide .kt-ico { width: 10px; height: 10px; color: var(--violet); }
+.kt-link:focus-visible, .kt-icon-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+
+/* ------------------------------ status + issues -------------------------- */
+.kt-status { display: grid; align-content: start; gap: 7px; min-height: 26px; margin: 12px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg-2); }
+.kt-status__top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.kt-status.has-mode .kt-status__msg { min-height: calc(2em * 1.45); }   /* room for a 2-line message: no jump when it changes */
+.kt-mode {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: 999px;
+  border: 1px solid var(--kt-hair-2); background: var(--panel-2); color: var(--fg); font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: help;
+}
+.kt-mode .kt-ico { width: 13px; height: 13px; color: var(--violet); }
+.kt-status__n { font: 500 12px var(--mono); color: var(--fg-2); white-space: nowrap; }
+.kt-status__msg { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; }
+.kt-status__msg::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-3); transform: translateY(-1px); }
+.kt-est.is-empty { visibility: hidden; }
+.kt-status.is-info .kt-status__msg { color: var(--fg); }
+.kt-status.is-info .kt-status__msg::before { background: var(--blue); }
+.kt-status.is-ok .kt-status__msg { color: var(--mint, var(--good)); }
+.kt-status.is-ok .kt-status__msg::before { background: var(--mint, var(--good)); box-shadow: 0 0 10px var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-status.is-ok .kt-status__msg { color: var(--good); }
+:root[data-theme="light"] .kt-status.is-ok .kt-status__msg::before { background: var(--good); box-shadow: none; }
+.kt-status.is-warn .kt-status__msg { color: var(--warn); }
+.kt-status.is-warn .kt-status__msg::before { background: var(--warn); }
+.kt-status.is-bad .kt-status__msg { color: var(--bad); }
+.kt-status.is-bad .kt-status__msg::before { background: var(--bad); }
+
+.kt-issues { margin-top: 10px; padding: 10px 12px 8px; border-radius: 12px; border: 1px solid rgba(255, 107, 129, .22); background: rgba(255, 107, 129, .05); animation: kt-in .35s var(--cine); }
+:root[data-theme="light"] .kt-issues { border-color: rgba(196, 42, 64, .22); background: rgba(196, 42, 64, .04); }
+.kt-issues__h { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 12.5px; font-weight: 600; color: var(--bad); }
+.kt-issues__h .kt-ico { width: 15px; height: 15px; }
+.kt-issues__list { list-style: none; margin: 0; padding: 0; display: grid; }
+.kt-issues__list li { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; font-size: 12.5px; line-height: 1.45; border-top: 1px solid rgba(255, 107, 129, .12); }
+.kt-issues__list li:first-child { border-top: 0; }
+.kt-issue__at { flex: none; min-width: 9.5em; font: 600 11.5px var(--mono); color: var(--fg-2); white-space: nowrap; }
+.kt-issue__msg { min-width: 0; color: var(--fg); }
+.kt-issues__more { margin-top: 2px; color: var(--fg-2); }
+.kt-issues--warn { border-color: rgba(242, 184, 75, .28); background: rgba(242, 184, 75, .06); }
+:root[data-theme="light"] .kt-issues--warn { border-color: rgba(148, 96, 15, .26); background: rgba(242, 184, 75, .08); }   /* amber in light too (the red light rule above is more specific) */
+.kt-issues--warn .kt-issues__h { color: var(--warn); }
+.kt-issues--warn .kt-issues__list li { border-top-color: rgba(242, 184, 75, .14); }
+.kt-issues--warn .kt-issues__list li:first-child { border-top: 0; }
+
+/* ------------------------------ action row ------------------------------- */
+.kt-actions { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--kt-hair); }
+.kt-actions__info { flex: 1; min-width: 0; }
+.kt-actions__btns { display: flex; align-items: center; gap: 8px; flex: none; }
+.kt-est { margin: 0 0 5px; font: 600 12.5px var(--mono); color: var(--fg-2); }
+.kt-est.is-over { color: var(--warn); }
+.kt-fine { display: flex; gap: 8px; margin: 0; font-size: 12px; line-height: 1.55; color: var(--fg-3); }
+.kt-fine .kt-ico { width: 15px; height: 15px; margin-top: 1px; color: var(--good); }
+.kt-btn-check, .kt--merge .kt-actions .btn--quiet { min-width: 0; }
+.kt-cta { border-color: rgba(122, 150, 255, .55) !important; box-shadow: 0 0 0 3px rgba(107, 140, 255, .13); }
+:root[data-theme="light"] .kt-cta { border-color: rgba(63, 99, 242, .5) !important; box-shadow: 0 0 0 3px rgba(63, 99, 242, .1); }
+
+/* ------------------------------ preview ---------------------------------- */
+.kt-preview, .kt-flow-wrap { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--kt-hair-2); animation: kt-in .45s var(--cine); }
+.kt-sec { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 11px; }
+.kt-sec h4 { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--fg); }
+.kt-sec__tip { margin: 0; min-width: 0; font-size: 12px; line-height: 1.45; color: var(--fg-3); }
+.kt-kchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+/* a chip wider than its row (a long Russian status at 320 px) wraps its last part onto a second line inside itself */
+.kt-kchip {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 30px; padding: 4px 11px 4px 10px; max-width: 100%;
+  border-radius: 10px; border: 1px solid var(--kt-hair-2); background: var(--panel-2); font-size: 12px; color: var(--fg-2);
+}
+.kt-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--fg-3); }
+.kt-kchip__key { font-weight: 600; font-size: 12px; color: var(--fg); letter-spacing: .02em; white-space: nowrap; }
+.kt-kchip__meta { color: var(--fg-3); white-space: nowrap; }
+.kt-kchip__st { font-weight: 600; white-space: nowrap; }
+.kt-kchip.is-ok .kt-dot { background: var(--mint, var(--good)); box-shadow: 0 0 8px rgba(94, 242, 192, .6); }
+.kt-kchip.is-ok .kt-kchip__st { color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-kchip.is-ok .kt-dot { background: var(--good); box-shadow: none; }
+:root[data-theme="light"] .kt-kchip.is-ok .kt-kchip__st { color: var(--good); }
+.kt-kchip.is-warn { border-color: rgba(242, 184, 75, .32); }
+.kt-kchip.is-warn .kt-dot, .kt-kchip.is-warn .kt-kchip__st { color: var(--warn); }
+.kt-kchip.is-warn .kt-dot { background: var(--warn); }
+.kt-kchip.is-err { border-color: rgba(255, 107, 129, .3); }
+.kt-kchip.is-err .kt-dot { background: var(--bad); }
+.kt-kchip.is-err .kt-kchip__st { color: var(--bad); }
+.kt-kchip.is-q .kt-kchip__st { color: var(--fg-3); font-weight: 500; }
+
+/* tables: preview + results */
+.kt-tbl { max-height: 360px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--kt-hair); border-radius: 12px; background: var(--panel); }
+/* every row is its own grid, so no track may depend on the row's content: identical tracks keep the columns
+   lined up from row to row whatever the status chip says (a max-content status track shifted the key column) */
+.kt-tr {
+  display: grid; grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) minmax(8.5rem, 1.1fr); align-items: center; column-gap: 12px;
+  min-height: 40px; padding: 0 12px; border-top: 1px solid var(--kt-hair); font-size: 12.5px;
+}
+.kt-th { position: sticky; top: 0; z-index: 1; min-height: 34px; border-top: 0; background: var(--panel-2); font-size: 12px; font-weight: 600; color: var(--fg-2); box-shadow: 0 1px 0 var(--kt-hair); }
+.kt-th > :last-child { justify-self: end; }
+.kt-tbody .kt-tr:first-child { border-top: 0; }
+/* up to 200 rows live in their own box: a change inside never re-lays out or repaints the page around it (no
+   content-visibility on the rows - skipped rows measure wrong and print blank in a full-page capture) */
+.kt-tbl, .kt-klist { contain: content; }
+.kt-td-row { color: var(--fg-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.kt-td-email { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; color: var(--fg); }
+.kt-td-email > bdi, bdi.kt-td-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kt-oid { flex: none; font-size: 10.5px; color: var(--fg-3); }
+.kt-oid--k { display: none; }
+.kt-td-key { color: var(--fg-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kt-td-st { justify-self: end; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.kt-td-st .kt-chip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.kt-td-st .kt-spin { width: 12px; height: 12px; border-width: 1.5px; color: var(--blue); }
+.kt-td-note { grid-column: 2 / -1; margin: -3px 0 9px; font-size: 12px; line-height: 1.45; color: var(--fg-2); }
+.kt-tr.has-note { padding-top: 6px; }
+.kt-chip { height: 22px; font-size: 11px; }
+
+/* ------------------------------ results ---------------------------------- */
+.kt-results, .kt-tr-result { animation: kt-in .5s var(--cine); }
+.kt-res-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 14px; }
+.kt-res-title { min-width: 0; }
+.kt-res-title h3 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.kt-res-title h3 .kt-spin { color: var(--blue); }
+.kt-res-meta { margin: 4px 0 0; font-size: 12.5px; color: var(--fg-3); }
+.kt-res-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.kt-seal { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-seal { color: var(--good); }
+
+.kt-tiles { display: grid; gap: 8px; }
+.kt-tiles--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kt-tiles--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kt-tile { position: relative; display: grid; gap: 4px; min-width: 0; padding: 12px 13px 11px; border-radius: 12px; border: 1px solid var(--kt-hair); background: var(--panel-2); overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035); }     /* the deployed cards' top light */
+:root[data-theme="light"] .kt-tile { box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+.kt-tile::before { content: ""; position: absolute; top: 0; left: 13px; width: 22px; height: 2px; border-radius: 0 0 2px 2px; background: var(--fg-3); opacity: .5; }
+.kt-tile b { font-size: 22px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; color: var(--fg); font-variant-numeric: tabular-nums; }
+.kt-tile span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--fg-2); }
+.kt-tile.is-ok b { color: var(--mint, var(--good)); } .kt-tile.is-ok::before { background: var(--mint, var(--good)); opacity: 1; }
+.kt-tile.is-run b { color: var(--blue); } .kt-tile.is-run::before { background: linear-gradient(90deg, var(--blue), var(--violet)); opacity: 1; }
+.kt-tile.is-err b { color: var(--bad); } .kt-tile.is-err::before { background: var(--bad); opacity: 1; }
+.kt-tile.is-warn b { color: var(--warn); } .kt-tile.is-warn::before { background: var(--warn); opacity: 1; }
+:root[data-theme="light"] .kt-tile.is-ok b { color: var(--good); }
+:root[data-theme="light"] .kt-tile.is-ok::before { background: var(--good); }
+.kt-tile b:only-child { grid-row: 1; }
+/* In progress / Waiting: the page's Processing / Queue symbol before its words (styles.css; resting at 0) */
+.kt-tile__l { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.kt-tile__l > .sym { --sym: 14px; flex: none; }
+
+.kt-bar { display: flex; gap: 2px; height: 6px; margin: 12px 0 8px; border-radius: 9px; background: var(--kt-hair); overflow: hidden; }
+.kt-bar i { position: relative; display: block; flex: 0 1 0; min-width: 4px; height: 100%; overflow: hidden; }
+.kt-bar i.is-ok { background: linear-gradient(90deg, var(--mint, var(--good)), var(--good)); }
+.kt-bar i.is-run { background: linear-gradient(90deg, var(--blue), var(--violet)); }
+.kt-bar i.is-run::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: kt-sheen 1.6s ease-in-out infinite; }
+@keyframes kt-sheen { to { transform: translateX(100%); } }
+.kt-bar i.is-err { background: var(--bad); }
+.kt-bar i.is-warn { background: var(--warn); }
+:root[data-theme="light"] .kt-bar i.is-ok { background: var(--good); }
+.kt-sumline { margin: 0 0 12px; min-height: 18px; font-size: 12.5px; color: var(--fg-2); }
+.kt-note { margin: 0 0 10px; }
+.kt-note.is-info { background: rgba(107, 140, 255, .08); color: var(--fg); }
+.kt-note.is-info .kt-ico { color: var(--blue); }
+.kt-note .kt-ico { width: 15px; height: 15px; margin-top: 1px; }
+.kt-res-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+/* ------------------------------ key checker ------------------------------ */
+.kt-chk-out { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--kt-hair-2); animation: kt-in .45s var(--cine); }
+.kt-prog { height: 3px; margin: 10px 0 0; border-radius: 3px; background: var(--kt-hair); overflow: hidden; }
+.kt-prog i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), var(--violet)); transform-origin: left; transform: scaleX(0); transition: transform .6s var(--cine); }
+.kt-chk-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 14px 0 10px; }
+/* the filters are a glass switch too: natural widths, and they scroll sideways if a phone is too narrow */
+.kt-filters.gsw { display: inline-grid; grid-auto-columns: max-content; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.kt-filters.gsw::-webkit-scrollbar { display: none; }
+.kt-filters.is-scroll:not(.is-end) { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); }
+.kt-fchip.gsw__b { gap: 7px; min-height: 32px; padding: 3px 7px 3px 12px; font-size: 12.5px; white-space: nowrap; }
+.kt-fchip b { min-width: 22px; padding: 1px 6px; border-radius: 99px; background: var(--kt-hair); color: var(--fg-3); font-size: 11px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; transition: color .25s, background-color .25s; }
+.kt-fchip[aria-pressed="true"] b { background: var(--kt-hair-2); color: var(--fg); }
+.kt-filters .gsw__b:focus-visible { outline-offset: -2px; }
+.kt-chk-acts { display: flex; gap: 6px; }
+.kt-klist { max-height: 440px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--kt-hair); border-radius: 12px; background: var(--panel); }
+/* --kt-act: the 'Use this key' column, set by tools.js to the button's width in the current language (Arabic and
+   Russian labels are wider than 128px); one value for the whole list keeps every row's columns identical */
+.kt-krow {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto 104px var(--kt-act, 128px); align-items: center; column-gap: 10px;
+  min-height: 46px; padding: 0 10px 0 12px; border-top: 1px solid var(--kt-hair); font-size: 12.5px;
+}
+.kt-krow:first-child { border-top: 0; }
+.kt-krow__n { color: var(--fg-3); font-size: 11px; }
+.kt-krow__key { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.kt-krow__key bdi { font-size: 13px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kt-krow__cr { text-align: end; white-space: nowrap; }
+.kt-krow__cr b { font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.kt-krow__cr small { margin-inline-start: 5px; font-family: var(--font); font-size: 11px; color: var(--fg-3); }
+.kt-krow__act { justify-self: end; }
+.kt-krow.is-err .kt-krow__key bdi, .kt-krow.is-err .kt-krow__cr b { color: var(--fg-3); }
+.kt-use { height: 30px; }
+.kt-icon-btn {
+  position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px;
+  background: none; color: var(--fg-3); cursor: pointer; transition: color .2s, background-color .2s, transform .2s var(--spring);
+}
+.kt-icon-btn .kt-ico { width: 14px; height: 14px; grid-area: 1 / 1; transition: opacity .2s, transform .3s var(--spring); }
+.kt-icon-btn .kt-ico--done { opacity: 0; transform: scale(.5); color: var(--good); }
+.kt-icon-btn.is-copied .kt-ico:not(.kt-ico--done) { opacity: 0; transform: scale(.5); }
+.kt-icon-btn.is-copied .kt-ico--done { opacity: 1; transform: none; }
+.kt-icon-btn:active { transform: scale(.9); }
+@media (hover: hover) { .kt-icon-btn:hover { color: var(--fg); background: var(--panel-2); } }
+.kt-empty { margin: 0; padding: 24px 12px; text-align: center; font-size: 13px; color: var(--fg-3); }
+
+/* ------------------------------ merge (KS2; was: transfer) --------------- */
+.kt-field { margin-bottom: 16px; }
+.kt-field .input { width: 100%; }
+.kt-usecur { flex: none; min-height: 22px; color: var(--fg-2); }
+.kt-rules { list-style: none; display: grid; gap: 7px; margin: 14px 0 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--kt-hair); background: var(--panel-2); }
+.kt-rules li { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.kt-rules .kt-ico { width: 15px; height: 15px; margin-top: 2px; color: var(--fg-3); }
+.kt-rules li.is-bad { color: var(--fg); font-weight: 600; }
+.kt-rules li.is-bad .kt-ico { color: var(--bad); }
+.kt-flow-wrap.is-stale .kt-flow { opacity: .5; transition: opacity .3s; }
+.kt-flow { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1.05fr); align-items: center; gap: 10px; }
+.kt-flow__col { display: grid; gap: 7px; min-width: 0; }
+.kt-flow__lbl, .kt-fcard__lbl { font-size: 12px; font-weight: 600; color: var(--fg-2); }
+.kt-flow__src { display: grid; gap: 6px; }
+/* many keys (up to 100): "From" carries their count, and the column keeps about six cards' height and scrolls inside
+   itself, so the receiving key stays in view beside it (its own layout box: a long list never re-lays out the page) */
+.kt-flow__lbl { display: flex; align-items: center; gap: 7px; }
+.kt-flow__n {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 18px; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--kt-hair-2); background: var(--panel-2); font-size: 11px; font-weight: 600; color: var(--fg-2); font-variant-numeric: tabular-nums;
+}
+.kt-flow__src.is-many { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 4px; contain: content; scrollbar-width: thin; }
+.kt-flow__src.is-many:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 12px; }
+.kt-fcard {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 42px; padding: 8px 12px;
+  border-radius: 11px; border: 1px solid var(--kt-hair); background: var(--panel-2);
+}
+.kt-fcard__key { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--fg); }
+/* a long reason ("Same as the receiving key") moves under the key instead of cutting it */
+.kt-flow__src .kt-fcard { flex-wrap: wrap; row-gap: 4px; }
+.kt-flow__src .kt-fcard .kt-chip { margin-inline-start: auto; max-width: 100%; white-space: normal; text-align: start; }
+.kt-fcard__amt { flex: none; font-size: 13px; font-weight: 600; color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-fcard__amt { color: var(--good); }
+.kt-fcard.is-err { border-color: rgba(255, 107, 129, .28); }
+.kt-fcard.is-err .kt-fcard__key { color: var(--fg-3); }
+.kt-fcard.is-warn { border-color: rgba(242, 184, 75, .28); }
+.kt-fcard--dst { display: grid; justify-items: start; gap: 6px; padding: 14px 16px; border-color: rgba(122, 150, 255, .32); background: linear-gradient(160deg, rgba(107, 140, 255, .1), transparent 55%), var(--panel-2); }
+.kt-fcard--dst.is-err { border-color: rgba(255, 107, 129, .32); background: var(--panel-2); }
+.kt-fcard--dst .kt-fcard__key { font-size: 14px; }
+:root[data-theme="light"] .kt-fcard--dst { background: linear-gradient(160deg, rgba(63, 99, 242, .07), transparent 55%), var(--panel-2); }
+.kt-fcard__bal { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
+.kt-bal-now, .kt-bal-after { display: grid; gap: 1px; }
+.kt-fcard__bal small { font-size: 11.5px; font-weight: 600; color: var(--fg-3); }
+.kt-fcard__bal b { font: 600 22px/1.1 var(--mono); letter-spacing: -.03em; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.kt-bal-after b { color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-bal-after b { color: var(--good); }
+.kt-bal-arrow { width: 16px; height: 16px; margin-top: 12px; color: var(--fg-3); }
+.kt-flow__arrow { display: grid; justify-items: center; gap: 5px; color: var(--fg-3); }
+.kt-flow__arrow .kt-ico { width: 24px; height: 24px; stroke-width: 1.6; }
+.kt-flow__arrow span { font-size: 12px; font-weight: 600; color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-flow__arrow span { color: var(--good); }
+.kt-fa-v { display: none; }
+.kt-flow-wrap:not(.is-stale) .kt-fa-h { animation: kt-nudge-x 2.4s var(--ease) infinite; }
+.kt-flow-wrap:not(.is-stale) .kt-fa-v { animation: kt-nudge-y 2.4s var(--ease) infinite; }
+@keyframes kt-nudge-x { 0%, 100% { transform: translateX(-3px); opacity: .55; } 50% { transform: translateX(3px); opacity: 1; } }
+@keyframes kt-nudge-y { 0%, 100% { transform: translateY(-3px); opacity: .55; } 50% { transform: translateY(3px); opacity: 1; } }
+
+.kt-trr-head {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; margin-bottom: 12px; padding: 16px 18px;
+  border-radius: 14px; border: 1px solid var(--kt-hair); background: var(--panel-2);
+}
+.kt-trr-head.is-ok { border-color: rgba(94, 242, 192, .3); background: linear-gradient(135deg, rgba(94, 242, 192, .08), transparent 60%), var(--panel-2); }
+:root[data-theme="light"] .kt-trr-head.is-ok { border-color: rgba(11, 127, 83, .25); background: linear-gradient(135deg, rgba(11, 127, 83, .06), transparent 60%), var(--panel-2); }
+.kt-trr-head .kt-seal { width: 32px; height: 32px; }
+.kt-trr-ico { width: 28px; height: 28px; color: var(--fg-3); }
+.kt-trr-title h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.kt-trr-title p { margin: 3px 0 0; font-size: 12.5px; color: var(--fg-2); }
+.kt-trr-title bdi { font-weight: 600; color: var(--fg); }
+.kt-trr-bal { display: grid; justify-items: end; gap: 1px; text-align: end; }
+.kt-trr-bal small { font-size: 11.5px; font-weight: 600; color: var(--fg-3); }
+.kt-trr-bal b { font: 600 28px/1.05 var(--mono); letter-spacing: -.03em; color: var(--fg); font-variant-numeric: tabular-nums; }
+.kt-trr-was { font-size: 11.5px; color: var(--fg-3); }
+.kt-trr-list { border: 1px solid var(--kt-hair); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.kt-trr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 44px; padding: 9px 12px; border-top: 1px solid var(--kt-hair); }
+.kt-trr-row:first-child { border-top: 0; }
+.kt-trr-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.kt-trr-note { grid-column: 1 / -1; font-size: 12px; line-height: 1.45; color: var(--fg-2); }
+/* many sources: each row starts with its row number in the box (like the Bulk table's first column), and one line of
+   totals per state sits above the list; up to 100 rows live in their own layout box */
+.kt-trr-list.has-n { contain: content; }
+/* (a flex row: a status too long to sit beside the key - Russian at 320 px - moves under it, right-aligned, instead
+   of cutting the key's hint; the note always takes a line of its own) */
+.kt-trr-list.has-n .kt-trr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.kt-trr-list.has-n .kt-trr-key { flex: 1 0 auto; min-width: max-content; }
+.kt-trr-list.has-n .kt-trr-row > .kt-chip { margin-inline-start: auto; }
+.kt-trr-list.has-n .kt-trr-note { flex: 1 0 100%; padding-inline-start: calc(2.4em + 12px); }
+.kt-trr-n { flex: none; width: 2.4em; color: var(--fg-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.kt-trr-row .kt-chip { max-width: 100%; }
+.kt-trr-sum { margin: 0 0 10px; }
+.kt-trr-sum b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.kt-trr-sum__i.is-ok b { color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-trr-sum__i.is-ok b { color: var(--good); }
+.kt-trr-sum__i.is-err b { color: var(--bad); }
+.kt-trr-sum__i.is-warn b { color: var(--warn); }
+.kt-trr-title h3:focus { outline: none; }   /* it takes the focus when the result replaces the form (tabindex -1) */
+/* while a merge is on its way the box is read-only: it says so by fading */
+.kt--merge .kt-box--src { transition: opacity .2s; }
+.kt--merge.is-sending .kt-box--src { opacity: .55; }
+/* KS2: an unconfirmed merge (merge_unsure) - the warning tone of the page's own notes */
+.kt-trr-head.is-warn { grid-template-columns: auto minmax(0, 1fr); border-color: rgba(242, 184, 75, .32); background: linear-gradient(135deg, rgba(242, 184, 75, .08), transparent 60%), var(--panel-2); }
+.kt-trr-head.is-warn .kt-trr-ico { color: var(--warn); }
+.kt-trr-head.is-warn .kt-trr-title p { line-height: 1.5; }
+/* the NEW key, in full, once: selectable as one piece, Copy beside it, and why to save it now */
+.kt-nk { display: grid; gap: 8px; margin: 0 0 12px; padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(122, 150, 255, .32);
+  background: linear-gradient(160deg, rgba(122, 150, 255, .08), transparent 55%), var(--panel-2); }
+:root[data-theme="light"] .kt-nk { background: linear-gradient(160deg, rgba(63, 99, 242, .07), transparent 55%), var(--panel-2); }
+.kt-nk__lbl { font-size: 12px; font-weight: 600; color: var(--fg-2); }
+.kt-nk__row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.kt-nk__key {
+  flex: 1 1 auto; min-width: 0; padding: 10px 12px; border-radius: var(--r-sm, 11px); border: 1px solid var(--kt-hair-2); background: var(--field, var(--panel));
+  font: 600 15px/1.4 var(--mono); letter-spacing: .02em; color: var(--fg); overflow-wrap: anywhere; word-break: break-all;
+  -webkit-user-select: all; user-select: all; cursor: text;
+}
+.kt-nk__key:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.kt-nk-copy { flex: none; }
+.kt-nk .kt-nk__warn { margin: 0; }
+/* the confirm list: one line per key (hint, credits) */
+.kt-cf-k { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* "Add the key from Redeem" sits at the end of the box's foot */
+.kt--merge .kt-usecur .kt-ico { width: 14px; height: 14px; color: var(--fg-3); }
+/* KS2: Bulk's "Use backup codes instead" - the Redeem tab's switch (styles.css .fa-sw), on its own line under the box */
+.kt-ed-opt { display: flex; align-items: center; min-height: 30px; margin-top: 2px; }
+.kt-fa-sw { float: none; margin: 0; }
+
+/* ------------------------------ dialogs (the module's own; .modal frame from styles.css) ------ */
+.kt-modal { position: fixed; }
+.kt-modal--danger::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--bad), transparent); }
+.kt-sumlist { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 16px; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--kt-hair); background: var(--panel-2); }
+.kt-sumlist dt { font-size: 13px; color: var(--fg-2); }
+.kt-sumlist dd { margin: 0; font-size: 14px; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
+.kt-cf-flow { display: grid; justify-items: center; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid var(--kt-hair); background: var(--panel-2); }
+.kt-cf-list { list-style: none; display: grid; gap: 5px; width: 100%; margin: 0; padding: 0; }
+.kt-cf-list.is-many { max-height: min(34vh, 260px); overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 6px; scrollbar-width: thin; }   /* many keys: the dialog's buttons stay on screen */
+.kt-cf-list li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.kt-cf-list b { color: var(--mint, var(--good)); }
+:root[data-theme="light"] .kt-cf-list b { color: var(--good); }
+.kt-cf-arrow { width: 18px; height: 18px; color: var(--fg-3); }
+.kt-cf-to { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid rgba(122, 150, 255, .32); background: rgba(107, 140, 255, .08); font-size: 13px; font-weight: 600; }
+:root[data-theme="light"] .kt-cf-to { background: rgba(63, 99, 242, .06); }
+.kt-cf-warn { display: flex; align-items: center; gap: 9px; margin: 14px 0 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 107, 129, .26); background: rgba(255, 107, 129, .08); font-size: 13.5px; font-weight: 600; color: var(--fg); }
+.kt-cf-warn .kt-ico { width: 17px; height: 17px; color: var(--bad); }
+/* the CSV view: a copy-able text box (in-app browsers often block downloads) */
+.kt-exp {
+  display: block; box-sizing: border-box; width: 100%; min-height: 180px; max-height: 42vh; margin: 12px 0 0; padding: 10px 12px;
+  border-radius: 11px; border: 1px solid var(--kt-hair-2); background: var(--field); color: var(--fg);
+  font: 12px/1.6 var(--mono); white-space: pre; overflow: auto; resize: vertical; outline: none;
+}
+.kt-exp:focus { border-color: var(--blue); }
+
+@keyframes kt-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ------------------------------ Arabic: text reads right-to-left, the layout never mirrors ----- */
+/* every piece of text (button labels and chips too) takes its direction from its own first letter, so
+   "مفتاح 2FA" never splits; keys, emails and numbers sit in <bdi dir=ltr> and keep theirs. Only LEAF text
+   elements get it: on a flex container, plaintext would flip the order of its items. */
+.rtl-text .kt :where([data-kt], .kt-bl, .kt-h, .kt-lead, .kt-est, .kt-sumline, .kt-res-meta, .kt-td-note, .kt-trr-note, .kt-issue__msg,
+  .kt-issue__at, .kt-issues__h > span, .kt-note > span, .kt-tile > span, .kt-mode > span, .kt-kchip__meta, .kt-kchip__st,
+  .kt-status__n, .kt-status__msg > span, .kt-trr-title h3, .kt-trr-title p, .kt-res-title h3 > span, .kt-banner > span, .kt-fine > span,
+  .kt-rules li > span, .kt-chip, .kt-empty, .kt-sec__tip),
+.rtl-text .kt-modal :where([data-kt], .modal__text, .kt-cf-warn > span, .kt-sumlist dt, .btn > span, #ktModalTitle) { unicode-bidi: plaintext; }
+/* ...and every text block still starts on the left, like English (the page never mirrors) */
+.rtl-text .kt :where(.kt-h, .kt-lead, .kt-est, .kt-sumline, .kt-res-meta, .kt-td-note, .kt-trr-note, .kt-issue__msg, .kt-issue__at, .kt-note > span,
+  .kt-status__msg > span, .kt-trr-title h3, .kt-trr-title p, .kt-banner > span, .kt-fine > span, .kt-rules li > span, .kt-sec__tip, p[data-kt],
+  .kt-th > span, .kt-tile > span, .kt-flow__lbl, .kt-fcard__lbl, .kt-fcard__bal small),
+.rtl-text .kt-modal :where(.modal__text, .kt-cf-warn > span, #ktModalTitle, .kt-sumlist dt) { text-align: left; }
+.rtl-text .kt-empty { text-align: center !important; }
+.kt-box--acc .kt-ed-label em, .rtl-text .kt .kt-box--acc .kt-ed-label em { direction: ltr; unicode-bidi: isolate; }   /* the row format reads left to right, like the box */
+/* Arabic and Chinese words never sit in the monospace face (it has no such letters) */
+.rtl-text .kt :where(.kt-est, .kt-status__n, .kt-issue__at, .kt-box--acc .kt-ed-label em),
+:lang(zh) .kt :where(.kt-est, .kt-status__n, .kt-issue__at, .kt-box--acc .kt-ed-label em) { font-family: var(--font); }
+
+/* ------------------------------ phones ----------------------------------- */
+@media (max-width: 760px) {
+  .kt-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@media (max-width: 640px) {
+  .kt-top { margin: 12px 0; gap: 12px; }
+  .kt-top__text { flex-basis: 100%; }
+  /* a box's hint ("email----password----2FA key") gets its own line when it does not fit beside the title, never
+     cut; a short one ("one per line") stays beside it, as on the 12-month page */
+  .kt-ed-label { flex: 1 1 auto; flex-wrap: wrap; row-gap: 1px; overflow: visible; }
+  .kt-ed-label em { white-space: normal; overflow: visible; }
+  .rtl-text .kt .kt-ed-label em { text-align: left; }
+  .kt-h { font-size: 16px; }
+  .kt-lead { font-size: 13px; }
+  .kt-sw { display: grid; width: 100%; min-width: 0; }
+  .kt-sw .gsw__b { padding-inline: 8px; white-space: normal; }
+  .kt-actions { flex-direction: column-reverse; align-items: stretch; gap: 12px; }
+  .kt-actions__btns { flex-direction: column; align-items: stretch; }
+  .kt-actions__btns .btn { width: 100%; }
+  .kt-issue__at { min-width: 0; }
+  .kt-issues__list li { flex-direction: column; gap: 1px; }
+  .kt-tr { grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-areas: "n e s" "n k s"; column-gap: 10px; row-gap: 1px; padding: 8px 12px; min-height: 48px; }
+  .kt-tr > .kt-td-row { grid-area: n; align-self: start; padding-top: 1px; }
+  .kt-tr > .kt-td-email { grid-area: e; }
+  .kt-tr > .kt-td-key { grid-area: k; font-size: 11px; color: var(--fg-3); }
+  .kt-td-email .kt-oid { display: none; }
+  .kt-oid--k { display: inline; }
+  .kt-tr > .kt-td-st { grid-area: s; }
+  .kt-tr > .kt-td-note { grid-column: 2 / -1; grid-row: 3; margin: 4px 0 2px; }
+  .kt-th { grid-template-areas: "n e s"; min-height: 30px; padding-block: 0; }
+  .kt-th > :nth-child(1) { grid-area: n; } .kt-th > :nth-child(2) { grid-area: e; } .kt-th > :nth-child(4) { grid-area: s; }
+  .kt-th > :nth-child(3) { display: none; }
+  .kt-tr.has-note { padding-top: 8px; }
+  .kt-tiles--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kt-tile { padding: 11px 12px 10px; }
+  .kt-tile b { font-size: 20px; }
+  .kt-tile span { white-space: normal; line-height: 1.3; }
+  .kt-res-acts { width: 100%; }
+  /* two buttons share a row in equal halves while both labels fit whole; a longer label (Russian, Indonesian,
+     Vietnamese, a 320 px phone) puts each on its own full-width row instead of cutting the words off */
+  .kt-res-acts .btn { flex: 1 1 0; min-width: max-content; }
+  .kt-chk-bar { align-items: stretch; flex-direction: column; }
+  /* the filters take the whole width, each count under its label, in equal segments while every label fits whole. A
+     word is never broken: a segment is at least as wide as its longest word, and when six filters cannot all fit
+     (long Russian / Indonesian words, a 320 px phone) the switch scrolls sideways with the edge fade, as it does on
+     a wide screen (the chosen one is kept in view) */
+  .kt-filters.gsw { align-self: stretch; grid-auto-columns: minmax(min-content, 1fr); }
+  .kt-fchip.gsw__b { flex-direction: column; gap: 3px; min-height: 48px; padding: 5px 3px; font-size: 12px; line-height: 1.2; white-space: normal; }
+  .kt-fchip.gsw__b > span { overflow-wrap: normal; }
+  .kt-fchip b { min-width: 20px; }
+  .kt-chk-acts { flex-wrap: wrap; }
+  .kt-chk-acts .btn { flex: 1 1 0; min-width: max-content; }
+  .kt-krow { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "n k s" "n c a"; row-gap: 4px; padding: 8px 10px 8px 12px; }
+  .kt-krow__n { grid-area: n; align-self: start; padding-top: 6px; }
+  .kt-krow__key { grid-area: k; }
+  .kt-krow__st { grid-area: s; justify-self: end; }
+  .kt-krow__cr { grid-area: c; text-align: start; }
+  .kt-krow__act { grid-area: a; }
+  .kt-flow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .kt-flow__arrow { grid-auto-flow: column; align-items: center; justify-content: center; gap: 8px; }
+  .kt-fa-h { display: none; }
+  .kt-fa-v { display: block; }
+  .kt-trr-head { grid-template-columns: auto minmax(0, 1fr); padding: 14px; }
+  .kt-trr-bal { grid-column: 1 / -1; justify-items: start; text-align: start; grid-auto-flow: column; align-items: baseline; justify-content: start; gap: 10px; }
+  .kt-res-foot { flex-direction: column-reverse; align-items: stretch; }
+  .kt-nk__row { flex-wrap: wrap; }
+  .kt-nk-copy { width: 100%; }
+  .kt-res-foot .btn { width: 100%; }
+  /* many sources on a phone: row number, key and its chip on one line, the note under the key */
+  .kt-trr-list.has-n .kt-trr-row { column-gap: 8px; padding-inline: 10px; }
+  .kt-trr-n { width: 2em; }
+  .kt-trr-list.has-n .kt-trr-note { padding-inline-start: calc(2em + 8px); }
+  .kt-flow__src.is-many { max-height: 264px; }
+}
+/* small phones (the old site's defect, owner: no clipped letters): in a row with "Use this key" the button widened
+   the status column until the key hint was cut (27 of 73 px at 320). Only there, the button takes its own line;
+   every other row keeps the two-line layout. */
+@media (max-width: 400px) {
+  .kt-krow:has(.kt-use) { grid-template-areas: "n k s" "n c c" "n a a"; }
+  .kt-krow:has(.kt-use) .kt-krow__act { justify-self: stretch; }
+  .kt-krow:has(.kt-use) .kt-use { width: 100%; }
+  .kt-krow__key bdi { letter-spacing: 0; }   /* the 2 px a "Not found" row lacked at 320 (WebKit) */
+}
+/* touch: 16px text (no iOS zoom) and 44px targets */
+@media (pointer: coarse) {
+  .kt { --kt-lh: 26px; --kt-fs: 16px; }
+  .kt-ed__nums i { font-size: 11px; }
+  .kt-link { min-height: 44px; }
+  .kt-ed-foot { min-height: 44px; }
+  .kt .btn, .kt .btn--sm, .kt-modal .btn { min-height: 44px; }
+  .kt .btn--sm { height: 44px; padding: 0 14px; }
+  .kt-sw .gsw__b, .kt-fchip.gsw__b { min-height: 44px; }
+  .kt-icon-btn { width: 44px; height: 44px; margin: -8px -6px; }
+  .kt-use { height: 44px; }
+  .kt-mode { cursor: default; }
+  .kt-exp { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kt-fa-h, .kt-fa-v, .kt-bar i.is-run::after, .kt-ed.is-bad, .kt-banner, .kt-results, .kt-tr-result, .kt-preview, .kt-flow-wrap,
+  .kt-chk-out, .kt-issues { animation: none !important; }
+  .kt-flow-wrap.is-stale .kt-flow, .kt--merge .kt-box--src { transition: none; }
+}
+@media (forced-colors: active) {
+  .kt-ed, .kt-tile, .kt-kchip, .kt-tbl, .kt-klist, .kt-fcard, .kt-rules { border: 1px solid CanvasText; }
+}

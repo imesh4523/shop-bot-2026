@@ -25,9 +25,23 @@ import {
 import { format } from "date-fns";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Link } from "wouter";
+import { GeminiRealIcon } from "@/components/gemini-icon";
 
 export default function Dashboard() {
   const { data: stats, isLoading: statsLoading } = useStats();
+
+  // Fetch Gemini Activation Hub overview for top quick-access section
+  const { data: geminiOverview } = useQuery<any>({
+    queryKey: ["/api/admin/gemini/overview"],
+    queryFn: async () => {
+      const res = await fetch("/api/admin/gemini/overview");
+      if (!res.ok) return null;
+      return res.json();
+    },
+    refetchInterval: 10000,
+  });
 
   // Fetch all orders across all channels (Direct Cloud, Sandromania, SMM Boost)
   const { data: allOrders = [], isLoading: ordersLoading } = useQuery<any[]>({
@@ -87,6 +101,45 @@ export default function Dashboard() {
           System Active
         </div>
       </div>
+
+      {/* Top Gemini Activation Section */}
+      <Card className="border border-purple-500/30 bg-gradient-to-r from-blue-950/40 via-purple-950/35 to-pink-950/30 shadow-2xl overflow-hidden">
+        <CardContent className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 shadow-lg">
+              <GeminiRealIcon className="w-7 h-7" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-lg font-black text-white tracking-tight">Gemini 6 Months · Activation Hub</h2>
+                <Badge className="bg-purple-500/20 text-purple-200 border-purple-400/30 text-[10px]">LIVE PARTNER API</Badge>
+              </div>
+              <p className="text-xs text-white/60 mt-0.5">
+                Credits: <b className="text-emerald-400 font-mono">{geminiOverview?.stats?.totalRemainingUses ?? 0}</b> ·{" "}
+                Client Links: <b className="text-purple-200 font-mono">{geminiOverview?.stats?.activeClientLinksCount ?? 0}</b> ·{" "}
+                Live Queue: <b className="text-sky-300 font-mono">{geminiOverview?.queue?.queued ?? "—"}</b>
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link href="/imeshadmindashbord/gemini">
+              <Button size="sm" className="bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 text-white font-bold border-0 shadow-lg">
+                Open Gemini Manager &amp; Generate Links
+                <ArrowUpRight className="w-4 h-4 ml-1" />
+              </Button>
+            </Link>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-white/20 text-white bg-white/5 hover:bg-white/10"
+              onClick={() => window.open("/service-activation-gemini-com", "_blank")}
+            >
+              Portal Preview
+              <ArrowUpRight className="w-4 h-4 ml-1" />
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Primary Revenue Grid (USD & LKR Dual Stats) */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

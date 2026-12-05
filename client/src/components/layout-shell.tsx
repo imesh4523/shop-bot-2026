@@ -54,6 +54,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ProfileButton } from "./profile-button";
 import { AdminNotifier } from "./admin-notifier";
 import { ThemeToggle } from "./theme-toggle";
+import { GeminiRealIcon } from "./gemini-icon";
 
 export function LayoutShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
@@ -73,6 +74,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
   const pendingManualCount = manualOrdersPendingData?.count || 0;
 
   const navigation = [
+    { name: 'Gemini', href: '/imeshadmindashbord/gemini', icon: GeminiRealIcon, highlight: true, isGemini: true },
     { name: 'Dashboard', href: '/imeshadmindashbord', icon: LayoutDashboard },
     { name: '📱 Live Store & Mobile Editor', href: '/imeshadmindashbord/live-store', icon: Smartphone, highlight: true },
     { 

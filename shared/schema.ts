@@ -875,5 +875,119 @@ export const insertTunvnOrderSchema = createInsertSchema(tunvnOrders).omit({ id:
 export type TunvnOrderRow = typeof tunvnOrders.$inferSelect;
 export type InsertTunvnOrder = z.infer<typeof insertTunvnOrderSchema>;
 
+// ==========================================
+// Gemini 3 Months Partner API & Client Links
+// ==========================================
+export const geminiPartnerKeys = pgTable("gemini_partner_keys", {
+  id: serial("id").primaryKey(),
+  label: text("label"),
+  partnerCdkEncrypted: text("partner_cdk_encrypted").notNull(),
+  keyHash: text("key_hash").unique().notNull(),
+  keyMask: text("key_mask").notNull(),
+  product: text("product").notNull().default("gemini_3_months"),
+  totalUses: integer("total_uses").notNull().default(0),
+  usedUses: integer("used_uses").notNull().default(0),
+  remainingUses: integer("remaining_uses").notNull().default(0),
+  status: text("status").notNull().default("active"), // active, exhausted, disabled, replaced, merged, split, invalid
+  notes: text("notes"),
+  lastCheckedAt: timestamp("last_checked_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const geminiClientLinks = pgTable("gemini_client_links", {
+  id: serial("id").primaryKey(),
+  partnerKeyId: integer("partner_key_id").notNull().references(() => geminiPartnerKeys.id, { onDelete: "cascade" }),
+  accessKey: text("access_key").unique().notNull(), // e.g. YH-jsbs-dhhsdvdh-sbhsbd-73637
+  keyHash: text("key_hash").unique().notNull(),
+  fullSlug: text("full_slug").unique().notNull(), // e.g. service-activation-gemini-com-YH-jsbs-dhhsdvdh-sbhsbd-73637
+  clientName: text("client_name"),
+  maxUses: integer("max_uses").notNull().default(1),
+  usedUses: integer("used_uses").notNull().default(0),
+  status: text("status").notNull().default("active"), // active, paused, exhausted, revoked
+  notes: text("notes"),
+  lastAccessedAt: timestamp("last_accessed_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const geminiTasks = pgTable("gemini_tasks", {
+  id: serial("id").primaryKey(),
+  publicId: text("public_id").unique().notNull(), // matches /^[A-Za-z0-9-]{8,64}$/
+  upstreamTaskId: integer("upstream_task_id"),
+  partnerKeyId: integer("partner_key_id").references(() => geminiPartnerKeys.id, { onDelete: "set null" }),
+  clientLinkId: integer("client_link_id").references(() => geminiClientLinks.id, { onDelete: "set null" }),
+  keyHash: text("key_hash").notNull(),
+  keyMask: text("key_mask").notNull(),
+  email: text("email").notNull(),
+  verificationMethod: text("verification_method").notNull().default("authenticator"), // authenticator | backup_code
+  idempotencyKey: text("idempotency_key").unique().notNull(),
+  batchPublicId: text("batch_public_id"),
+  status: text("status").notNull().default("pending"), // pending, running, success, failed, cancelled, unknown
+  statusText: text("status_text"),
+  errorCode: text("error_code"),
+  message: text("message"),
+  resultUrl: text("result_url"),
+  refunded: boolean("refunded").notNull().default(false),
+  charged: integer("charged").notNull().default(1),
+  queuePosition: integer("queue_position"),
+  queueTotal: integer("queue_total"),
+  lastSyncedAt: timestamp("last_synced_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const geminiBatches = pgTable("gemini_batches", {
+  id: serial("id").primaryKey(),
+  batchPublicId: text("batch_public_id").unique().notNull(),
+  clientBatchId: text("client_batch_id").unique().notNull(),
+  state: text("state").notNull().default("processing"), // processing | done
+  rowsJson: jsonb("rows_json").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const geminiCdkOperations = pgTable("gemini_cdk_operations", {
+  id: serial("id").primaryKey(),
+  operationType: text("operation_type").notNull(), // replace | merge | split
+  sourceKeysJson: jsonb("source_keys_json").notNull(),
+  outputKeysJson: jsonb("output_keys_json").notNull(),
+  clientMergeId: text("client_merge_id"),
+  totalRemaining: integer("total_remaining").notNull().default(0),
+  performedBy: text("performed_by").notNull().default("admin"), // admin | portal
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const geminiPartnerKeysRelations = relations(geminiPartnerKeys, ({ many }) => ({
+  clientLinks: many(geminiClientLinks),
+  tasks: many(geminiTasks),
+}));
+
+export const geminiClientLinksRelations = relations(geminiClientLinks, ({ one, many }) => ({
+  partnerKey: one(geminiPartnerKeys, {
+    fields: [geminiClientLinks.partnerKeyId],
+    references: [geminiPartnerKeys.id],
+  }),
+  tasks: many(geminiTasks),
+}));
+
+export const geminiTasksRelations = relations(geminiTasks, ({ one }) => ({
+  partnerKey: one(geminiPartnerKeys, {
+    fields: [geminiTasks.partnerKeyId],
+    references: [geminiPartnerKeys.id],
+  }),
+  clientLink: one(geminiClientLinks, {
+    fields: [geminiTasks.clientLinkId],
+    references: [geminiClientLinks.id],
+  }),
+}));
+
+export type GeminiPartnerKeyRow = typeof geminiPartnerKeys.$inferSelect;
+export type GeminiClientLinkRow = typeof geminiClientLinks.$inferSelect;
+export type GeminiTaskRow = typeof geminiTasks.$inferSelect;
+export type GeminiBatchRow = typeof geminiBatches.$inferSelect;
+export type GeminiCdkOperationRow = typeof geminiCdkOperations.$inferSelect;
+
+
 
 

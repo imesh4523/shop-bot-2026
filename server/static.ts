@@ -105,11 +105,15 @@ export function serveStatic(app: Express) {
         return next();
       }
 
-      // Security Domain Isolation: Admin routes can ONLY be accessed from imeshmain2.<domain> (e.g. imeshmain2.youuhost.com) or localhost
+      // Security Domain Isolation: Admin routes can ONLY be accessed from imeshmain2.<domain>, localhost, or configured RDP/admin hosts
       if (req.path.startsWith("/imeshadmindashbord") || req.path === "/login") {
+        const allowedFromEnv = (process.env.ADMIN_ALLOWED_HOSTS || "")
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
         const isImeshAdmin = host === "imeshmain2.youuhost.com" || host.startsWith("imeshmain2.");
         const isLocalDev = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
-        if (!isImeshAdmin && !isLocalDev) {
+        if (!isImeshAdmin && !isLocalDev && !allowedFromEnv.includes(host)) {
           return res.status(404).send(`<!DOCTYPE html><html lang="en"><head><title>404 Not Found</title></head><body style="font-family:sans-serif;text-align:center;padding:50px;"><h1>404 Not Found</h1><p>The requested URL was not found on this server.</p></body></html>`);
         }
       }

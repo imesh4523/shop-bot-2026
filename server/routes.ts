@@ -38,6 +38,7 @@ import { initBot, getBroadcastBot } from "./telegram";
 import { setupAuth } from "./replit_integrations/auth";
 import { api } from "@shared/routes";
 import { apiV1Router } from "./routes/api-v1";
+import { registerGeminiRoutes } from "./routes/gemini-portal";
 import { openApiSpec, getOpenApiSpec } from "./openapi";
 import { z } from "zod";
 import { fetchActivity } from "./aws-service";
@@ -808,11 +809,15 @@ export async function registerRoutes(
     return lastAutoDetectedAppUrl || 'https://monkfish-app-isiw9.ondigitalocean.app';
   }
 
-  // Initialize Telegram client service (MTProto)
-  initTelegramClientService(io);
+  if (process.env.DISABLE_BOT_POLLING !== "true" && process.env.DISABLE_BACKGROUND_JOBS !== "true") {
+    // Initialize Telegram client service (MTProto)
+    initTelegramClientService(io);
 
-  // Initialize Telegram Auto-Forward service
-  initForwardService(io);
+    // Initialize Telegram Auto-Forward service
+    initForwardService(io);
+  } else {
+    console.log('[INIT] Telegram client & forward services disabled via env flags');
+  }
 
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   const pgStore = connectPg(session);
@@ -1128,6 +1133,15 @@ export async function registerRoutes(
       ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS key_hash TEXT;
       ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS key_hint TEXT;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS api_key_id INTEGER REFERENCES api_keys(id) ON DELETE SET NULL;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_note TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS amount_paid INTEGER DEFAULT 0;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS amount_paid_lkr INTEGER DEFAULT 0;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS slug TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS api_price INTEGER;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS api_price_lkr INTEGER;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS is_api_enabled BOOLEAN DEFAULT false;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS manual_stock INTEGER;
 
       ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS reward INTEGER DEFAULT 0;
       ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 1;
@@ -1204,10 +1218,14 @@ export async function registerRoutes(
 
   const isAdminHost = (req: Request): boolean => {
     const host = getRequestHost(req);
-    // Strict Domain Isolation: ONLY imeshmain2.<domain> (e.g. imeshmain2.youuhost.com) or local dev
+    const allowedFromEnv = (process.env.ADMIN_ALLOWED_HOSTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    // Strict Domain Isolation: ONLY imeshmain2.<domain>, local dev, or configured RDP/admin hosts
     const isImeshAdmin = host === "imeshmain2.youuhost.com" || host.startsWith("imeshmain2.");
     const isLocalDev = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
-    return isImeshAdmin || isLocalDev;
+    return isImeshAdmin || isLocalDev || allowedFromEnv.includes(host);
   };
 
   const isAuth = (req: Request, res: Response, next: NextFunction) => {
@@ -1228,6 +1246,9 @@ export async function registerRoutes(
 
   // Global Maintenance Shield: Blocks unauthorized store & API access when active
   app.use(maintenanceShieldMiddleware);
+
+  // Gemini 3 Months Activation Portal & Admin Partner Integration
+  registerGeminiRoutes(app, isAuth);
 
   // --- Maintenance Mode System Endpoints ---
   app.get("/api/system/maintenance-status", async (req: Request, res: Response) => {
@@ -4309,9 +4330,11 @@ export async function registerRoutes(
     }
   });
 
-  // Autonomous Background Engine: Self-healing watchdog that detects confirmed payments,
-  // syncs balances, sends luxury PDF receipts, push notifications, and Telegram confirmations
-  startPaymentReconciliationWatchdog(io);
+  if (process.env.DISABLE_BACKGROUND_JOBS !== "true") {
+    // Autonomous Background Engine: Self-healing watchdog that detects confirmed payments,
+    // syncs balances, sends luxury PDF receipts, push notifications, and Telegram confirmations
+    startPaymentReconciliationWatchdog(io);
+  }
 
   // Admin: PayHere Host Gateway Pairing Handshake
   app.post("/api/payhere/pair", isAuth, async (req, res) => {
@@ -11775,13 +11798,22 @@ async function initBot() {
         ALTER TABLE products ADD COLUMN IF NOT EXISTS show_on_telegram BOOLEAN DEFAULT true;
       `);
       console.log('[DB] Complete schema columns verified/migrated successfully!');
-      try {
-        await migrateAndEncryptAllSensitiveSettings();
-      } catch (vaultErr: any) {
-        console.error('[DB Vault] Migration error:', vaultErr.message);
+      if (process.env.SKIP_SETTINGS_ENCRYPTION_MIGRATION !== "true") {
+        try {
+          await migrateAndEncryptAllSensitiveSettings();
+        } catch (vaultErr: any) {
+          console.error('[DB Vault] Migration error:', vaultErr.message);
+        }
+      } else {
+        console.log('[DB Vault] Skipped encryption migration (SKIP_SETTINGS_ENCRYPTION_MIGRATION=true)');
       }
     } catch (e) {
       console.error('Error verifying database tables:', e);
+    }
+
+    if (process.env.DISABLE_BOT_POLLING === "true") {
+      console.log('[INIT BOT] Telegram bot polling disabled (DISABLE_BOT_POLLING=true)');
+      return;
     }
 
     if (token) {
@@ -21196,8 +21228,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
   });
 };
 
-// Start Backup Scheduler
-BackupService.startBackupScheduler().catch(err => console.error("Backup scheduler failed to start:", err));
+if (process.env.DISABLE_BACKGROUND_JOBS !== "true") {
+  // Start Backup Scheduler
+  BackupService.startBackupScheduler().catch(err => console.error("Backup scheduler failed to start:", err));
+}
 
   // Cryptomus Webhook Handler
   app.post("/api/payments/webhook", async (req, res) => {
@@ -23775,7 +23809,11 @@ Sitemap: ${domain}/sitemap.xml
 
   console.log('[REGISTER ROUTES] Calling initBot()...');
   await initBot().catch(err => console.error("Initial bot setup failed:", err));
-  initAdminBotController().catch(err => console.error("Admin bot setup failed:", err));
+  if (process.env.DISABLE_BOT_POLLING !== "true") {
+    initAdminBotController().catch(err => console.error("Admin bot setup failed:", err));
+  } else {
+    console.log('[ADMIN BOT] Admin bot controller polling disabled (DISABLE_BOT_POLLING=true)');
+  }
 
   return httpServer;
 }

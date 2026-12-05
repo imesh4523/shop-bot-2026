@@ -1,0 +1,299 @@
+/* =========================================================================
+   Gmail guide - loaded on demand together with guide.js.
+   The theatre is a <dialog>: step chips, one 16:9 video stage with custom
+   controls, the caption line under it, the actions row. Every box has a
+   size known before anything loads (the stage from the viewport, the
+   caption line from its line count), so nothing moves while a video
+   loads, plays, or changes step. Only transform and opacity animate.
+   Open and close are Web Animations run by guide.js (one on the dialog, one on
+   ::backdrop - both on the compositor). Do NOT give .gp or its ::backdrop a CSS
+   animation as well: two animations of opacity on one element make Chrome run
+   both on the main thread (measured: that was the laggy open). And no rule here
+   may end in a bare * or :pseudo - loading this file would restyle the page.
+   ========================================================================= */
+
+/* ------------------------------------------------------------ the dialog */
+.gp {
+  --gp-chrome: 292px;   /* everything that is not the video: head, chips, caption, actions, margins */
+  width: min(1000px, calc(100% - 24px)); max-width: none; max-height: calc(100vh - 16px);
+  margin: clamp(8px, 4vh, 40px) auto auto; padding: 0;
+  border: 1px solid var(--line-2); border-radius: var(--r-lg, 22px);
+  background: var(--panel); color: var(--fg); overflow: hidden;
+  box-shadow: 0 50px 140px -40px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+@supports (height: 100dvh) { .gp { max-height: calc(100dvh - 16px); } }
+.gp[open] { display: flex; flex-direction: column; }
+@keyframes gp-in { from { opacity: 0; } }
+.gp::backdrop { background: rgba(3, 4, 8, .8); }   /* a plain dimmed scrim: no blur, nothing to repaint */
+:root[data-theme="light"] .gp::backdrop { background: rgba(15, 23, 42, .5); }
+:root[data-theme="light"] .gp { box-shadow: 0 40px 110px -40px rgba(15, 23, 42, .45); }
+/* while the theatre is open the page behind it stops animating - guide.js pauses its endless animations through the
+   Web Animations API (a rule here matching every element restyled the whole page on open and on close) */
+.gp.is-fallback[open] { position: fixed; inset: 0; z-index: 210; height: fit-content; }
+/* guide.js lays the closed theatre out once while the page is idle (fonts, text shaping): never seen, never focusable */
+.gp.is-warm { position: fixed; inset: 0 auto auto 0; visibility: hidden; pointer-events: none; }
+.gp-shade { position: fixed; inset: 0; z-index: 200; background: rgba(3, 4, 8, .8); }
+.gp [hidden] { display: none !important; }
+.gp:focus, .gp:focus-visible { outline: none; }   /* the dialog itself holds focus on open (guide.js); its controls keep their rings */
+.gp :where(button, a, [tabindex]):focus-visible { outline: 2px solid var(--blue, #6b8cff); outline-offset: 2px; }
+.gp svg { display: block; flex: none; }
+
+/* ------------------------------------------------------------- head */
+.gp__head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 12px 11px 18px; border-bottom: 1px solid var(--line); }
+.gp__badge {
+  flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--grad); color: #fff; box-shadow: 0 10px 24px -10px var(--accent-glow, rgba(107, 120, 255, .9));
+}
+.gp__badge svg { width: 15px; height: 15px; margin-left: 2px; }
+/* the page's animated Prepare symbol (styles.css layer 7) in a boxed tile like the header's pills; its glow stays inside */
+.gp__badge.has-sym { background: var(--panel-2); border: 1px solid var(--line-2); box-shadow: none; overflow: hidden; }
+.gp__badge > .sym { --sym: 27px; }
+.gp__titles { flex: 1; min-width: 0; }
+.gp__titles h3 { margin: 0; font: 700 16px/1.25 var(--font); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gp__sub { margin: 2px 0 0; font-size: 12.5px; line-height: 1.35; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gp__x {
+  flex: none; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 11px; background: transparent; color: var(--fg-2);
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+.gp__x svg { width: 18px; height: 18px; }
+
+/* ------------------------------------------------------------- step chips */
+.gp__chips {
+  flex: none; box-sizing: border-box; height: 48px; padding: 12px 18px 0;
+  display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.gp__chips::-webkit-scrollbar { display: none; }
+.gp-chip {
+  flex: none; height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 13px 0 5px; cursor: pointer;
+  border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel-2); color: var(--fg-2);
+  font: 600 13px/1.35 var(--font); white-space: nowrap; transition: color .2s, background-color .2s, border-color .2s;
+}   /* line-height 1.35, not 1: on wide screens the title clips its overflow, and a 1em line box cut the g / y / p */
+.gp-chip__n {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--line); color: var(--fg-2); font: 700 12px/1 var(--font); font-variant-numeric: tabular-nums;
+}
+.gp-chip__n > span, .gp-chip__n > svg { grid-area: 1 / 1; }
+.gp-chip__n svg { width: 14px; height: 14px; opacity: 0; }
+.gp-chip.is-done .gp-chip__n span { opacity: 0; }
+.gp-chip.is-done .gp-chip__n svg { opacity: 1; }
+.gp-chip.is-done .gp-chip__n { color: var(--good, #3ddc97); }
+.gp-chip.is-on { color: var(--fg); border-color: var(--line-3); background: var(--panel); }
+.gp-chip.is-on .gp-chip__n { background: var(--grad); color: #fff; }
+@media (min-width: 641px) {   /* wide screens: the chips share the row (long titles shorten), the current one stays whole */
+  .gp__chips { overflow-x: hidden; }
+  .gp-chip { flex: 0 1 auto; min-width: 0; }
+  .gp-chip.is-on { flex-shrink: 0; }
+  .gp-chip__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 640px) {   /* phones: the row scrolls; keep a little air after the last chip */
+  .gp__chips::after { content: ""; flex: 0 0 2px; }
+}
+
+/* ------------------------------------------------------------- body */
+.gp__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 18px 14px; }
+.gp__wrap { position: relative; }
+
+/* the stage: 16:9 from its width; the width from the viewport, so the whole dialog fits without scrolling */
+.gp__stage {
+  position: relative; margin: 0 auto; overflow: hidden; border-radius: 14px; background: #000; isolation: isolate;
+  width: min(100%, max(320px, calc((100vh - var(--gp-chrome)) * 16 / 9)));
+  box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -40px rgba(0, 0, 0, .9);
+  -webkit-tap-highlight-color: transparent; contain: layout paint;
+}
+@supports (height: 100dvh) { .gp__stage { width: min(100%, max(320px, calc((100dvh - var(--gp-chrome)) * 16 / 9))); } }
+.gp__stage::before { content: ""; display: block; padding-top: 56.25%; }
+.gp-video, .gp-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* the poster <img> (decoded ahead by guide.js) stands over the video until it shows a frame, then fades */
+.gp-poster { z-index: 1; pointer-events: none; transition: opacity .2s ease-out; }
+.gp-poster.is-off { opacity: 0; visibility: hidden; transition: opacity .2s ease-out, visibility 0s linear .2s; }
+.gp-video::cue { font-family: var(--font); }
+.gp__stage.is-idle { cursor: none; }
+
+/* a step without a video (or one that cannot play): the written steps on a slide in the same 16:9 box - over the
+   dimmed poster when the video failed - so nothing outside the stage moves and the actions stay in view */
+.gp-slide {
+  position: absolute; inset: 0; z-index: 2; display: flex; overflow-y: auto; overscroll-behavior: contain; color: #fff;
+  padding: clamp(12px, 3.2vw, 34px) clamp(14px, 5.5vw, 60px); background: rgba(6, 8, 13, .8);
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+@media (min-width: 641px) {   /* the poster shows through on the side the text does not use */
+  .gp-slide { background: linear-gradient(90deg, rgba(6, 8, 13, .94), rgba(6, 8, 13, .9) 52%, rgba(6, 8, 13, .58)); }
+}
+.gp__stage.is-card .gp-slide { background: radial-gradient(120% 90% at 50% 0%, rgba(107, 140, 255, .2), transparent 62%), #0b0d14; }
+.gp-slide__in { margin: auto 0; width: 100%; max-width: 640px; }   /* centred while it fits, scrolls from the top when it does not */
+.gp-slide__head { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(10px, 1.8vw, 18px); }
+.gp-slide__n {
+  flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--grad); font: 700 15px/1 var(--font); box-shadow: 0 12px 26px -12px rgba(107, 120, 255, .8);
+}
+.gp-slide__t { font: 700 clamp(15px, 2.1vw, 21px)/1.3 var(--font); letter-spacing: -.01em; }
+.gp-steps {
+  margin: 0; padding: 0 0 0 1.45em; display: grid; gap: clamp(5px, 1vw, 9px);
+  font-size: clamp(13px, 1.55vw, 15.5px); line-height: 1.5; color: rgba(255, 255, 255, .88);
+}
+.gp-steps li { padding-left: .15em; }
+.gp-steps li::marker { color: rgba(255, 255, 255, .55); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* big play button (paused, not loading) */
+.gp-big {
+  position: absolute; left: 50%; top: 50%; z-index: 2; width: 72px; height: 72px; margin: -36px 0 0 -36px; padding: 0;
+  display: grid; place-items: center; cursor: pointer; border-radius: 50%; color: #fff;
+  border: 1px solid rgba(255, 255, 255, .22); background: rgba(8, 10, 16, .62);
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, .9);
+  opacity: 0; visibility: hidden; transform: scale(.9);
+  transition: opacity .2s, transform .25s var(--ease, ease-out), visibility 0s linear .25s, background-color .2s;
+}
+.gp-big svg { width: 30px; height: 30px; margin-left: 4px; }
+.gp__stage.is-paused:not(.is-wait):not(.is-fail) .gp-big { opacity: 1; visibility: visible; transform: none; transition: opacity .2s, transform .25s var(--ease, ease-out), background-color .2s; }
+
+/* loading: a ring that only shows if the wait is longer than a blink */
+.gp-spin {
+  position: absolute; left: 50%; top: 50%; z-index: 2; width: 44px; height: 44px; margin: -22px 0 0 -22px; box-sizing: border-box;
+  border-radius: 50%; border: 3px solid rgba(255, 255, 255, .22); border-top-color: #fff;
+  opacity: 0; visibility: hidden; pointer-events: none;
+}
+.gp__stage.is-wait:not(.is-fail) .gp-spin { visibility: visible; animation: gp-show .2s linear .45s forwards, gp-rot .9s linear infinite; }
+@keyframes gp-show { to { opacity: 1; } }
+@keyframes gp-rot { to { transform: rotate(360deg); } }
+
+/* end of a step: replay / next step (or start activation after the last one) */
+.gp-end {
+  position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px;
+  padding: 16px 16px 64px; background: rgba(4, 6, 10, .6); animation: gp-in .25s var(--ease, ease-out);
+}
+.gp-end__l { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; min-width: 0; }
+.gp-end__k { font: 700 14.5px/1.15 var(--font); }
+.gp-end__t { font: 500 12px/1.35 var(--font); opacity: .85; max-width: 26ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gp-end__next { height: auto; min-height: 50px; padding: 8px 16px 8px 18px; }
+
+/* the control bar over the bottom of the picture */
+.gp-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 2px;
+  padding: 28px 8px 6px; color: #fff; background: linear-gradient(to top, rgba(0, 0, 0, .74), rgba(0, 0, 0, .38) 55%, rgba(0, 0, 0, 0));
+  transition: opacity .3s var(--ease, ease-out);
+}
+.gp__stage.is-idle .gp-bar { opacity: 0; pointer-events: none; }
+.gp__stage.is-idle .gp-bar:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+.gp__stage.is-fail .gp-bar, .gp__stage.is-fail .gp-big, .gp__stage.is-fail .gp-spin, .gp__stage.is-fail .gp-end { display: none; }
+.gp-ic {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; cursor: pointer;
+  border: 0; border-radius: 10px; background: transparent; color: #fff; transition: background-color .15s;
+}
+.gp-ic svg { width: 22px; height: 22px; }
+.gp-ic--play svg:last-child, .gp-ic--fs svg:last-child { display: none; }
+.gp__stage.is-playing .gp-ic--play svg:first-child { display: none; }
+.gp__stage.is-playing .gp-ic--play svg:last-child { display: block; }
+.gp__wrap.is-fs .gp-ic--fs svg:first-child { display: none; }
+.gp__wrap.is-fs .gp-ic--fs svg:last-child { display: block; }
+.gp__stage :where(button, [tabindex]):focus-visible { outline-color: #fff; }
+
+.gp-seek { position: relative; flex: 1 1 auto; min-width: 60px; height: 40px; margin: 0 8px; cursor: pointer; touch-action: none; border-radius: 6px; }
+.gp-seek__rail {
+  position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; overflow: hidden; border-radius: 2px;
+  background: rgba(255, 255, 255, .3); transition: transform .15s;
+}
+.gp-seek__fill { position: absolute; inset: 0; background: #fff; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; }
+.gp-seek__knob { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none; will-change: transform; }
+.gp-seek__knob i {
+  position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .55); transition: transform .15s;
+}
+.gp__stage.is-drag .gp-seek__rail { transform: scaleY(1.5); }
+.gp__stage.is-drag .gp-seek__knob i { transform: scale(1.2); }
+.gp-time { flex: none; min-width: 78px; padding: 0 4px; text-align: center; white-space: nowrap; font: 600 12.5px/1.3 var(--font); font-variant-numeric: tabular-nums; opacity: .92; contain: layout paint; }
+
+/* ------------------------------------------------------------- caption line (under the video) */
+.gp__cap {
+  --cap-lines: 2;
+  box-sizing: border-box; height: calc(var(--cap-lines) * 1.45em + 14px); padding: 9px 8px 5px;
+  display: flex; align-items: flex-start; justify-content: center; overflow: hidden; font-size: 15px;
+  contain: strict;   /* fixed size: a new caption lays out and paints this box only */
+}   /* top-aligned: a one-line caption after a two-line one keeps its top edge - the text never jumps */
+.gp-cap { margin: 0; max-width: 70ch; line-height: 1.45; color: var(--fg); text-wrap: balance; }
+/* centred in every site language (the page's Arabic rule left-aligns every <p> at 0,2,0) */
+.gp .gp__cap > .gp-cap { text-align: center; }
+.gp-cap.is-long { font-size: .93em; }
+.gp__stage.is-fail + .gp__cap .gp-cap { color: var(--fg-2); }
+
+/* ------------------------------------------------------------- actions */
+.gp__acts { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; margin-top: 4px; }
+.gp-open {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px; border-radius: 10px;
+  color: var(--fg-2); font: 600 13.5px/1.2 var(--font); text-decoration: none; transition: color .2s;
+}
+.gp-open svg { width: 16px; height: 16px; }
+.gp-open.is-off { visibility: hidden; }
+.gp-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 18px; cursor: pointer;
+  border: 1px solid transparent; border-radius: 12px; font: 650 14px/1.1 var(--font); white-space: nowrap;
+  transition: filter .2s, background-color .2s, border-color .2s, transform .2s var(--ease, ease-out);
+}
+.gp-btn svg { width: 18px; height: 18px; }
+.gp-btn--primary { background: var(--grad); color: #fff; box-shadow: 0 12px 26px -14px var(--accent-glow, rgba(107, 120, 255, .85)); }
+.gp-btn--ghost { background: rgba(255, 255, 255, .1); color: #fff; border-color: rgba(255, 255, 255, .24); }
+.gp-btn:active { transform: scale(.98); }
+
+/* ------------------------------------------------------------- hover: real pointers only (touch would latch it) */
+@media (hover: hover) and (pointer: fine) {
+  .gp__x:hover { color: var(--fg); background: var(--panel-2); border-color: var(--line-2); }
+  .gp-chip:hover { color: var(--fg); border-color: var(--line-3); }
+  .gp-big:hover { background: rgba(8, 10, 16, .82); }
+  .gp-ic:hover { background: rgba(255, 255, 255, .14); }
+  .gp-seek:hover .gp-seek__rail { transform: scaleY(1.5); }
+  .gp-seek:hover .gp-seek__knob i { transform: scale(1.15); }
+  .gp-open:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+  .gp-btn--primary:hover { filter: brightness(1.08); }
+  .gp-btn--ghost:hover { background: rgba(255, 255, 255, .18); }
+}
+
+/* ------------------------------------------------------------- fullscreen (the wrap: picture + caption line) */
+.gp__wrap.is-fs { display: flex; flex-direction: column; justify-content: center; width: 100vw; height: 100vh; padding: 0; background: #000; }
+.gp__wrap.is-fs .gp__stage { width: min(100vw, calc((100vh - 110px) * 16 / 9)); border-radius: 0; box-shadow: none; }
+.gp__wrap.is-fs .gp__cap { flex: none; height: calc(2 * 1.45em + 22px); font-size: clamp(16px, 2.1vw, 26px); }
+.gp__wrap.is-fs .gp-cap { color: #fff; }
+.gp__wrap:fullscreen { background: #000; }
+
+/* ------------------------------------------------------------- short screens and phones */
+@media (max-height: 760px) {
+  .gp { --gp-chrome: 262px; margin-top: 8px; }
+  .gp__head { padding-top: 9px; padding-bottom: 8px; }
+  .gp__cap { font-size: 14px; }
+}
+@media (max-width: 640px) {
+  .gp { width: calc(100% - 16px); margin-top: 8px; border-radius: 18px; }
+  .gp__head { gap: 10px; padding: 10px 10px 9px 14px; }
+  .gp__badge { width: 30px; height: 30px; border-radius: 9px; }
+  .gp__chips { height: 46px; padding: 10px 12px 0; }
+  .gp-chip { height: 34px; font-size: 12.5px; padding-right: 12px; }
+  .gp-chip__n { width: 24px; height: 24px; }
+  .gp__body { padding: 10px 12px 12px; }
+  .gp__stage { width: 100%; border-radius: 12px; }
+  .gp__cap { --cap-lines: 3; font-size: 14px; padding: 8px 4px 4px; }
+  .gp-big { width: 60px; height: 60px; margin: -30px 0 0 -30px; }
+  .gp-big svg { width: 26px; height: 26px; }
+  .gp-bar { padding: 22px 4px 2px; }
+  .gp-ic { width: 38px; height: 38px; }
+  .gp-seek { margin: 0 6px; }
+  .gp-time { min-width: 0; font-size: 12px; }
+  .gp-end { gap: 8px; padding-bottom: 54px; }
+  .gp-end .gp-btn { height: 42px; padding: 0 14px; font-size: 13.5px; }
+  .gp-end__next { min-height: 46px; }
+  .gp__acts { flex-direction: column; align-items: stretch; gap: 2px; }
+  .gp-open { justify-content: center; }
+  .gp-start { width: 100%; }
+  .gp-slide__n { width: 28px; height: 28px; font-size: 13px; }
+  .gp-slide__head { gap: 10px; }
+}
+@media (max-width: 380px) {
+  .gp-time { display: none; }
+}
+@media (max-height: 500px) and (min-width: 641px) {   /* phones held sideways: keep the picture usable; the body scrolls */
+  .gp__stage { width: min(100%, max(46%, calc((100vh - var(--gp-chrome)) * 16 / 9))); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gp-end { animation: none; }   /* guide.js skips the open / close animations too */
+  .gp *, .gp *::before { transition-duration: 0s !important; }
+  .gp__stage.is-wait:not(.is-fail) .gp-spin { animation: gp-show .2s linear .45s forwards, gp-rot 2.4s linear infinite; }
+}

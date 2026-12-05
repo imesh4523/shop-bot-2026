@@ -14,6 +14,7 @@ export default defineConfig({
     },
   },
   root: path.resolve(process.cwd(), "client"),
+  envDir: process.cwd(),
   publicDir: path.resolve(process.cwd(), "public"),
   build: {
     outDir: path.resolve(process.cwd(), "dist/public"),

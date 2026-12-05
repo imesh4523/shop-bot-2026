@@ -164,11 +164,12 @@ function isExemptPath(url: string, path: string, host: string): boolean {
     return true;
   }
 
-  // 4. Static frontend assets (images, stylesheets, scripts, fonts)
+  // 4. Static frontend assets (images, stylesheets, scripts, fonts, video guides)
   if (
     path.startsWith("/assets/") ||
     path.startsWith("/static/") ||
     path.startsWith("/uploads/") ||
+    path.startsWith("/gemini-portal/") ||
     path === "/favicon.ico" ||
     path === "/manifest.json" ||
     path.endsWith(".css") ||
@@ -182,6 +183,9 @@ function isExemptPath(url: string, path: string, host: string): boolean {
     path.endsWith(".woff") ||
     path.endsWith(".woff2") ||
     path.endsWith(".ttf") ||
+    path.endsWith(".mp4") ||
+    path.endsWith(".webm") ||
+    path.endsWith(".vtt") ||
     path.endsWith(".map")
   ) {
     return true;
@@ -373,7 +377,7 @@ export function securityShieldMiddleware(req: Request, res: Response, next: Next
 
   // General API endpoints -> Bypass /api/v1 as it uses its dedicated 70 req/sec limiter
   if (url.startsWith("/api/")) {
-    if (url.startsWith("/api/v1")) {
+    if (url.startsWith("/api/v1") || url.startsWith("/api/gemini-portal/")) {
       return next();
     }
     const generalLimit = rateLimitMap.get(ip);

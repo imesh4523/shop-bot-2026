@@ -232,12 +232,22 @@ export async function isRequestWhitelisted(req: Request): Promise<boolean> {
  */
 export async function maintenanceShieldMiddleware(req: Request, res: Response, next: NextFunction) {
   try {
+    const path = req.path;
+
+    // Fast-path: Gemini activation portal & static portal assets never block on store maintenance DB lookups
+    if (
+      path.startsWith("/gemini-portal/") ||
+      path.startsWith("/api/gemini-portal/") ||
+      path.startsWith("/service-activation-gemini-com") ||
+      path.startsWith("/api/system/maintenance-status")
+    ) {
+      return next();
+    }
+
     const config = await getMaintenanceConfig();
     if (!config.enabled) {
       return next();
     }
-
-    const path = req.path;
 
     // Authenticated admin accessing admin dashboard or admin endpoints is ALWAYS allowed
     const isAdmin = Boolean((req.session as any)?.userId || (req.session as any)?.passport?.user);
@@ -278,6 +288,9 @@ export async function maintenanceShieldMiddleware(req: Request, res: Response, n
       path.startsWith("/api-docs") ||
       path.startsWith("/openapi.json") ||
       path.startsWith("/assets/") ||
+      path.startsWith("/gemini-portal/") ||
+      path.startsWith("/api/gemini-portal/") ||
+      path.startsWith("/service-activation-gemini-com") ||
       path.endsWith(".js") ||
       path.endsWith(".css") ||
       path.endsWith(".png") ||
@@ -285,6 +298,9 @@ export async function maintenanceShieldMiddleware(req: Request, res: Response, n
       path.endsWith(".svg") ||
       path.endsWith(".ico") ||
       path.endsWith(".json") ||
+      path.endsWith(".woff2") ||
+      path.endsWith(".mp4") ||
+      path.endsWith(".vtt") ||
       path.endsWith(".lottie");
 
     if (isAlwaysAllowed) {

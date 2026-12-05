@@ -1,0 +1,1717 @@
+/* =========================================================================
+   Gemini AI Pro — redeem console
+   One screen: key + account + submit on the first view, live tasks beside it.
+
+   PERFORMANCE CONTRACT (measured — see README "Performance"):
+   - the backdrop is OPAQUE and painted once. The only motion behind the page
+     is two light pools moved by `transform` (a compositor job, no repaint).
+     The old animated WebGL backdrop cost 60fps -> 10fps on a software renderer.
+   - no backdrop-filter, no filter:blur on large layers, no mix-blend-mode.
+   - every animation is transform / opacity / clip-path on a small element, or
+     a one-time entrance.
+   ========================================================================= */
+
+:root {
+  --bg: #06070b;
+  --panel: #0c0e14;
+  --panel-2: #11141c;
+  --field: #08090e;
+  --line: rgba(255, 255, 255, .07);
+  --line-2: rgba(255, 255, 255, .12);
+  --line-3: rgba(255, 255, 255, .22);
+
+  --fg: #eceef4;
+  --fg-2: #9ba2b3;
+  --fg-3: #7d869a;
+
+  --blue: #6b8cff;
+  --sky: #7dd3fc;
+  --violet: #9b7bf0;
+  --rose: #d77aa8;
+  --good: #3ddc97;
+  --warn: #f2b84b;
+  --bad: #ff6b81;
+
+  --grad: linear-gradient(120deg, #4f8ff7 0%, #8a6be8 55%, #c472a6 100%);
+  --grad-text: linear-gradient(100deg, #b4c8ff 0%, #c9b4ff 55%, #f2bcd6 100%);
+  --ring: 0 0 0 4px rgba(107, 140, 255, .16);
+
+  --r-lg: 22px;
+  --r: 14px;
+  --r-sm: 11px;
+
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --cine: cubic-bezier(.16, 1, .3, 1);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f4f5f9;
+  --panel: #ffffff;
+  --panel-2: #f7f8fb;
+  --field: #ffffff;
+  --line: rgba(15, 23, 42, .08);
+  --line-2: rgba(15, 23, 42, .13);
+  --line-3: rgba(15, 23, 42, .24);
+  --fg: #0d1222;
+  --fg-2: #4a5468;
+  --fg-3: #636d83;
+  --blue: #3f63f2;
+  --sky: #0ea5e9;
+  --violet: #7650e0;
+  --good: #0b7f53;
+  --warn: #94600f;
+  --bad: #c42a40;
+  --grad-text: linear-gradient(100deg, #3461f0 0%, #7a4ee0 60%, #b9468a 100%);
+  --ring: 0 0 0 4px rgba(63, 99, 242, .14);
+  color-scheme: light;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column;
+  font: 15px/1.55 var(--font); color: var(--fg); background: var(--bg);
+  -webkit-font-smoothing: antialiased; overflow-x: hidden;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+button, a, summary, label, select { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+input, textarea { -webkit-appearance: none; appearance: none; }
+html { scrollbar-color: var(--line-3) transparent; }
+a { color: inherit; }
+.mono { font-family: var(--mono); }
+[hidden] { display: none !important; }
+::selection { background: rgba(107, 140, 255, .35); }
+
+/* --------------------------- cinematic backdrop ------------------------- */
+.bg {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+  background:
+    radial-gradient(120% 80% at 50% 120%, rgba(0,0,0,.55), transparent 60%),   /* floor vignette */
+    radial-gradient(900px 440px at 18% -10%, rgba(79, 120, 247, .14), transparent 70%),
+    radial-gradient(760px 400px at 92% -6%, rgba(138, 107, 232, .11), transparent 70%),
+    var(--bg);
+  animation: bg-in 1.4s var(--cine) both;
+}
+@keyframes bg-in { from { opacity: 0; } }
+.bg::after {   /* fine engineering grid, fading out below the fold */
+  content: ""; position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.032) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 20%, transparent 72%);
+          mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 20%, transparent 72%);
+}
+/* two big soft light pools; they drift by transform only (compositor, no repaint) */
+.pool { position: absolute; border-radius: 50%; will-change: transform; }
+.pool--a {
+  width: 70vmax; height: 70vmax; left: -22vmax; top: -38vmax;
+  background: radial-gradient(closest-side, rgba(79,120,247,.16), rgba(79,120,247,.05) 55%, transparent);
+  animation: drift-a 38s ease-in-out infinite alternate;
+}
+.pool--b {
+  width: 60vmax; height: 60vmax; right: -24vmax; top: -30vmax;
+  background: radial-gradient(closest-side, rgba(150,110,240,.13), rgba(150,110,240,.04) 55%, transparent);
+  animation: drift-b 46s ease-in-out infinite alternate;
+}
+@keyframes drift-a { to { transform: translate3d(14vmax, 8vmax, 0) scale(1.08); } }
+@keyframes drift-b { to { transform: translate3d(-12vmax, 10vmax, 0) scale(.94); } }
+/* static film grain (painted once) */
+.grain {
+  position: absolute; inset: 0; opacity: .035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+:root[data-theme="light"] .bg {
+  background:
+    radial-gradient(900px 440px at 18% -10%, rgba(63, 99, 242, .09), transparent 70%),
+    radial-gradient(760px 400px at 92% -6%, rgba(118, 80, 224, .07), transparent 70%),
+    var(--bg);
+}
+:root[data-theme="light"] .bg::after {
+  background-image:
+    linear-gradient(rgba(15,23,42,.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15,23,42,.05) 1px, transparent 1px);
+}
+:root[data-theme="light"] .pool { opacity: .55; }
+:root[data-theme="light"] .grain { opacity: .05; filter: invert(1); }
+
+/* -------------------------------- header -------------------------------- */
+.top { position: relative; z-index: 20; animation: top-in .9s var(--cine) .05s both; }
+@keyframes top-in { from { opacity: 0; transform: translateY(-10px); } }
+.top__in {
+  width: min(1240px, 100% - 40px - env(safe-area-inset-left) - env(safe-area-inset-right)); margin-inline: auto; height: 60px;
+  margin-top: env(safe-area-inset-top);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; letter-spacing: -.015em; font-size: 16px; }
+.brand__mark {
+  position: relative; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--panel); border: 1px solid var(--line-2);
+}
+.brand__mark::after {   /* halo that breathes (opacity + transform only) */
+  content: ""; position: absolute; inset: -6px; border-radius: 14px; z-index: -1;
+  background: radial-gradient(closest-side, rgba(145,104,217,.35), transparent);
+  animation: breathe 4.5s ease-in-out infinite;
+}
+@keyframes breathe { 0%, 100% { opacity: .35; transform: scale(.9); } 50% { opacity: .9; transform: scale(1.05); } }
+.brand__mark svg { width: 18px; height: 18px; animation: spin-slow 18s linear infinite; }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+.brand__name { white-space: nowrap; }
+.brand__name b { font-weight: 700; background: var(--grad-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.top__right { display: flex; align-items: center; gap: 8px; }
+
+.status {
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+  font: 500 12.5px var(--font); color: var(--fg-2); white-space: nowrap;
+}
+/* the plain status dot (:not(.sym): the animated symbol of layer 7, when present, styles itself) */
+.status > i:not(.sym) { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--good); flex: none; }
+.status > i:not(.sym)::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: inherit;
+  animation: ping 2.2s var(--ease) infinite;
+}
+.status.is-warn > i:not(.sym) { background: var(--warn); }
+.status.is-down > i:not(.sym) { background: var(--bad); }
+@keyframes ping { 0% { transform: scale(1); opacity: .7; } 80%, 100% { transform: scale(3); opacity: 0; } }
+
+.chip-btn {
+  position: relative; height: 36px; min-width: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 0 11px; border-radius: 11px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--fg-2); cursor: pointer; font-size: 12.5px; font-weight: 600; overflow: hidden;
+  transition: color .2s, border-color .2s, transform .2s var(--spring);
+}
+.chip-btn:active { transform: scale(.93); }
+@media (hover: hover) { .chip-btn:hover { color: var(--fg); border-color: var(--line-3); transform: translateY(-1px); } }
+.guide-btn > svg { width: 16px; height: 16px; }
+
+/* ---- globe: original vector, light blue with a soft glow; meridians sweep ---- */
+.lang { position: relative; }
+.globe { position: relative; width: 22px; height: 22px; display: grid; place-items: center; }
+.globe::before {   /* glow halo: opacity/transform only */
+  content: ""; position: absolute; inset: -5px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(125, 211, 252, .55), transparent);
+  animation: globe-glow 3s ease-in-out infinite;
+}
+@keyframes globe-glow { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.1); } }
+.globe svg { position: relative; width: 22px; height: 22px; overflow: visible; }
+/* layered markup (sprite #g-*): glow, body, three meridians, rim - each its own box in one grid cell, so a meridian is a
+   box the compositor moves (Safari / iOS repaint a transformed SVG child on the main thread every frame) and the glow is
+   the same drop-shadow as a still pre-blurred disc, painted once instead of re-filtered every frame over moving parts
+   (that live filter also blurred the meridians in Chrome: 0.73-0.87 of the vector sharpness). The single-<svg> markup
+   keeps the live filter. */
+.globe > svg[class] { grid-area: 1 / 1; }
+.globe > svg:not([class]) { filter: drop-shadow(0 0 3px rgba(125, 211, 252, .65)); }
+.g-lines { stroke: #0b4f8a; }
+.g-rim { stroke: #38bdf8; }
+.g-mer { transform-box: fill-box; transform-origin: center; animation: meridian 3.6s linear infinite; }
+.g-mer.m2 { animation-delay: -1.2s; } .g-mer.m3 { animation-delay: -2.4s; }
+@keyframes meridian {   /* |cos| sweep: reads as the globe turning */
+  0%   { transform: scaleX(1); }    12.5% { transform: scaleX(.71); } 25% { transform: scaleX(.02); }
+  37.5%{ transform: scaleX(-.71); } 50%   { transform: scaleX(-1); }  62.5% { transform: scaleX(-.71); }
+  75%  { transform: scaleX(-.02); } 87.5% { transform: scaleX(.71); } 100% { transform: scaleX(1); }
+}
+@media (hover: hover) { .lang-btn:hover .g-mer { animation-duration: 1.6s; } }
+.lang-btn.has-media .globe svg { display: none; }
+.lang-btn .globe video, .lang-btn .globe img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.lang-btn .chev { opacity: .6; transition: transform .3s var(--spring); }
+.lang.open .chev { transform: rotate(180deg); }
+.lang-code { letter-spacing: .04em; }
+.lang-menu {
+  position: absolute; top: calc(100% + 8px); inset-inline-end: 0; min-width: 190px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 15px;
+  box-shadow: 0 28px 56px -22px rgba(0,0,0,.7);
+  opacity: 0; transform: translateY(-8px) scale(.97); transform-origin: top right; pointer-events: none; visibility: hidden;
+  transition: opacity .2s var(--ease), transform .3s var(--spring), visibility 0s .3s; z-index: 40;
+}
+[dir="rtl"] .lang-menu { transform-origin: top left; }
+.lang.open .lang-menu { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
+.lang-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; background: none;
+  border-radius: 10px; cursor: pointer; font-size: 14px; text-align: start; color: var(--fg);
+  opacity: 0; transform: translateY(-4px); transition: background .15s, opacity .25s var(--ease), transform .3s var(--ease);
+}
+.lang.open .lang-menu button { opacity: 1; transform: none; }
+.lang.open .lang-menu button:nth-child(2) { transition-delay: .02s; } .lang.open .lang-menu button:nth-child(3) { transition-delay: .04s; }
+.lang.open .lang-menu button:nth-child(4) { transition-delay: .06s; } .lang.open .lang-menu button:nth-child(5) { transition-delay: .08s; }
+.lang.open .lang-menu button:nth-child(6) { transition-delay: .1s; }
+@media (hover: hover) { .lang-menu button:hover { background: var(--panel-2); } }
+.lang-menu button.on { color: var(--blue); font-weight: 600; }
+.lang-menu button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }   /* arrow keys walk the menu (KS2) */
+.lang-menu button.on::after { content: "✓"; margin-inline-start: auto; }
+.lang-menu .fi { width: 22px; height: 16px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.2); }
+
+/* ---- theme coin (ported from the API docs switch) ---- */
+.tt { position: relative; width: 36px; height: 36px; flex: none; padding: 0; border: 0; background: transparent; cursor: pointer; perspective: 260px; -webkit-tap-highlight-color: transparent; }
+.tt-coin {
+  position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d;
+  transition: transform .58s cubic-bezier(.42, 0, .4, 1.18);   /* spends time mid-turn, lands with ~6% overshoot */
+}
+.tt-f, .tt-b {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--fg-2);
+  -webkit-backface-visibility: hidden; backface-visibility: hidden;
+}
+.tt-f svg, .tt-b svg { width: 17px; height: 17px; }
+.tt-b { transform: rotateY(180deg); }
+.tt.flip .tt-coin { transform: rotateY(180deg); }
+.tt:active .tt-coin { transition-duration: .2s; }
+@media (hover: hover) and (pointer: fine) {
+  .tt:hover .tt-f, .tt:hover .tt-b { color: var(--fg); border-color: var(--line-3); }
+  .tt:hover .tt-f svg { animation: wobble .6s var(--spring); }
+}
+@keyframes wobble { 30% { transform: rotate(-18deg) scale(1.1); } 60% { transform: rotate(10deg); } }
+/* the outgoing theme, collapsing into the switch like an iris; the ring is its wavefront */
+#tvl { position: fixed; inset: 0; z-index: 15; pointer-events: none; will-change: clip-path; }
+#tvl.go { -webkit-transition: -webkit-clip-path .62s cubic-bezier(.42, .02, .58, 1), clip-path .62s cubic-bezier(.42, .02, .58, 1); }
+#tvl.go { transition: clip-path .62s cubic-bezier(.42, .02, .58, 1); }
+#tvr {
+  position: fixed; z-index: 16; pointer-events: none; width: 32px; height: 32px; border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle, transparent 52%, rgba(125, 211, 252, .75) 68%, rgba(155, 123, 240, .35) 74%, transparent 80%);
+}
+#tvr.go { animation: tt-ring .62s var(--ease) forwards; }
+@keyframes tt-ring { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(48); } }
+/* the palette lands in one frame under the veil instead of ~100 cross-fades */
+html.tswap *:not([data-anim]), html.tswap *:not([data-anim])::before, html.tswap *:not([data-anim])::after { transition: none !important; }
+
+/* -------------------------------- layout -------------------------------- */
+.shell {
+  position: relative; z-index: 1; flex: 1;
+  width: min(1240px, 100% - 40px - env(safe-area-inset-left) - env(safe-area-inset-right)); margin: 6px auto 0;   /* landscape iPhones: clear of the notch */
+  display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 22px; align-items: start;
+}
+.main, .side { min-width: 0; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+
+/* entrance sequence (one-time) */
+.seq { animation: seq-in 1s var(--cine) both; }
+.s1 { animation-delay: .15s; } .s2 { animation-delay: .25s; } .s3 { animation-delay: .38s; }
+.s4 { animation-delay: .46s; } .s5 { animation-delay: .6s; } .s6 { animation-delay: .72s; }
+@keyframes seq-in { from { opacity: .001; transform: translateY(18px); } }   /* .001: same pixels as 0, but painted (LCP = FCP) */
+h1.seq { animation-name: title-in; animation-duration: 1.2s; animation-fill-mode: backwards; }
+@keyframes title-in {   /* rises from behind a mask; at rest no clip is left (a kept inset(0 ...) cut the tops of tall
+                            accents - Arabic hamza/shadda, Vietnamese marks - above the 1.06 line box) */
+  from { opacity: .001; transform: translateY(40%); clip-path: inset(0 0 100% 0); }
+  60% { opacity: 1; }
+  to { clip-path: inset(-30% -6% -30% -6%); }
+}
+
+.intro { margin: 0 0 14px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 9px;
+  border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel);
+  font-size: 12.5px; font-weight: 500; color: var(--fg-2);
+}
+.pill svg { width: 13px; height: 13px; }
+.intro h1 {
+  margin: 12px 0 4px; font-size: clamp(28px, 3.2vw, 42px); line-height: 1.06;
+  font-weight: 800; letter-spacing: -.04em;
+  /* where it must wrap (phones), "Gemini AI Pro" is an inline-block (layer 3), so it moves to the next line whole with its
+     underline: "Redeem 3 months of / Gemini AI Pro". Not text-wrap: balance - that pulls "of" down beside the product name. */
+}
+/* one line from 1100px up in every language: the Russian line is the longest (778px at 42px vs 826px of room) */
+:lang(ru) .intro h1 { font-size: clamp(28px, 3.05vw, 42px); }
+.grad {
+  background: var(--grad-text); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  /* no endless background-position pan: it was the page's only animation the compositor cannot run, so it repainted the
+     headline on the main thread every frame (guide-perf, page scroll at 4x CPU: 19 of 76 frames over 20 ms -> 2 of 93) */
+}
+.intro p { margin: 0; color: var(--fg-2); font-size: 15.5px; }
+
+.announce {
+  display: none; align-items: center; gap: 10px; margin: 0 0 14px; padding: 11px 14px;
+  border-radius: var(--r); border: 1px solid rgba(242,184,75,.28); background: rgba(242,184,75,.07);
+  color: var(--warn); font-size: 13.5px; animation: seq-in .5s var(--ease);
+}
+.announce.show { display: flex; }
+.announce.is-bad { border-color: rgba(255,107,129,.3); background: rgba(255,107,129,.07); color: var(--bad); }
+.announce svg { width: 17px; height: 17px; flex: none; }
+
+/* ------------------------------- console -------------------------------- */
+/* .frame paints the 1px rim; a glow moves inside it (by transform) toward the cursor */
+.frame {   /* clip, not hidden: the cursor glow reaches past the rim, and a hidden box would turn into a sideways
+               scroller that a scroll-into-view (find in page, test drivers, assistive tech) can shift; clip never scrolls */
+  position: relative; border-radius: var(--r-lg); padding: 1px; overflow: hidden; overflow: clip; isolation: isolate;
+  background: linear-gradient(180deg, var(--line-2), var(--line) 40%);
+  box-shadow: 0 40px 80px -50px rgba(0,0,0,.95), 0 0 0 1px rgba(0,0,0,.2);
+}
+.frame::before {   /* signature hairline across the top edge */
+  content: ""; position: absolute; top: 0; left: 8%; right: 8%; height: 1px; z-index: 2;
+  background: linear-gradient(90deg, transparent, rgba(107,140,255,.9), rgba(155,123,240,.9), rgba(215,122,168,.6), transparent);
+}
+.frame::after {   /* one cinematic light sweep on load, then on demand while busy */
+  content: ""; position: absolute; top: 0; left: 0; width: 34%; height: 2px; z-index: 3;
+  background: linear-gradient(90deg, transparent, #fff, transparent); opacity: 0;
+  animation: sweep 1.8s var(--cine) 1s 1 backwards;   /* backwards, not both: once done it rests inside the frame
+     (a sweep parked at translateX(300%) made the frame 300px wider than its box - a sideways scroller where clip is unknown) */
+}
+.frame.busy::after { animation: sweep 1.6s var(--ease) infinite; }
+@keyframes sweep { 0% { transform: translateX(-100%); opacity: 0; } 15% { opacity: .9; } 85% { opacity: .9; } 100% { transform: translateX(300%); opacity: 0; } }
+.frame__glow {
+  position: absolute; left: 0; top: 0; width: 520px; height: 520px; margin: -260px 0 0 -260px; z-index: 0;
+  border-radius: 50%; pointer-events: none; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(closest-side, rgba(125,170,255,.55), rgba(155,123,240,.18) 45%, transparent);
+  transition: opacity .5s var(--ease);
+}
+.frame.lit .frame__glow { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .frame__glow { display: none; } }   /* fx.js moves it only for a mouse: no idle layer on phones */
+:root[data-theme="light"] .frame { box-shadow: 0 2px 4px rgba(15,23,42,.04), 0 30px 60px -38px rgba(15,23,42,.3); }
+:root[data-theme="light"] .frame__glow { background: radial-gradient(closest-side, rgba(63,99,242,.4), rgba(118,80,224,.12) 45%, transparent); }
+
+.console { position: relative; z-index: 1; display: flow-root; border-radius: calc(var(--r-lg) - 1px); background: var(--panel); }   /* flow-root: the tabs' margin must not collapse through and expose the frame */
+.card {
+  position: relative; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(255,255,255,.035) inset, 0 30px 60px -44px rgba(0,0,0,.9);
+}
+:root[data-theme="light"] .card { box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 24px 48px -34px rgba(15,23,42,.25); }
+
+/* the glass switch: equal segments with a glass pill sliding under the active one (transform + width only).
+   One component for the main tabs and every other 2-4 way switch (tools.js reuses .gsw / .gsw__ink / .gsw__b
+   and window.GlassSwitch.sync from app.js). */
+.gsw {
+  position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  padding: 4px; border-radius: 14px; background: var(--field); border: 1px solid var(--line);
+}
+.gsw__ink {
+  position: absolute; top: 4px; bottom: 4px; left: 0; width: 0; border-radius: 10px; pointer-events: none;
+  background: var(--panel-2); border: 1px solid var(--line-2);
+  box-shadow: 0 8px 18px -10px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.04);
+  transition: transform .5s var(--spring), width .5s var(--spring), opacity .2s;
+}
+.gsw__ink.is-instant { transition: none; }
+.gsw__ink.is-off { opacity: 0; }
+:root[data-theme="light"] .gsw__ink { background: #fff; border-color: var(--line); box-shadow: 0 2px 8px -2px rgba(15,23,42,.15); }
+.gsw__b {
+  position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0;
+  min-height: 34px; padding: 3px 8px; border: 0; border-radius: 10px; background: none; cursor: pointer;
+  color: var(--fg-3); font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: center; transition: color .25s;
+}
+.gsw__b.on, .gsw__b[aria-pressed="true"], .gsw__b[aria-selected="true"] { color: var(--fg); }
+@media (hover: hover) { .gsw__b:not(.on):not([aria-pressed="true"]):not([aria-selected="true"]):hover { color: var(--fg-2); } }
+.gsw__b:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.gsw__b > span { min-width: 0; overflow-wrap: anywhere; }
+/* the console's four tabs */
+.tabs { margin: 8px; }
+.tab { white-space: nowrap; }
+
+.panel { display: none; padding: 4px 26px 22px; }
+.panel.on { display: block; animation: panel-in .5s var(--cine); }
+@keyframes panel-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* live 3-step strip */
+.flow { list-style: none; display: flex; align-items: center; gap: 0; margin: 6px 0 14px; padding: 0; counter-reset: f; }
+.flow__s { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--fg-3); transition: color .4s; }
+.flow__s:not(:last-child)::after {
+  content: ""; flex: 1; height: 1px; margin: 0 10px; background: var(--line-2);
+  background-image: linear-gradient(90deg, var(--blue), var(--violet)); background-size: 0% 100%; background-repeat: no-repeat;
+  transition: background-size .8s var(--cine);
+}
+.flow__s.is-done:not(:last-child)::after { background-size: 100% 100%; }
+.flow__n {
+  width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  font: 600 11px var(--mono); border: 1px solid var(--line-2); background: var(--panel-2); color: var(--fg-3);
+  transition: background .4s, color .4s, border-color .4s, transform .5s var(--spring);
+}
+.flow__t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow__s.is-now { color: var(--fg); }
+.flow__s.is-now .flow__n { border-color: var(--blue); color: var(--fg); transform: scale(1.1); box-shadow: 0 0 0 4px rgba(107,140,255,.14); }
+.flow__s.is-done { color: var(--fg-2); }
+.flow__s.is-done .flow__n { background: var(--good); border-color: transparent; color: #04140d; font-size: 0; }
+.flow__s.is-done .flow__n::before { content: "✓"; font-size: 11px; font-family: var(--font); }
+
+/* --------------------------------- form --------------------------------- */
+.field { margin-bottom: 13px; }
+.field > label {
+  display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px;
+  font-size: 13px; font-weight: 600; color: var(--fg); letter-spacing: -.005em; transition: color .2s;
+}
+/* ONE rule for every box title on the site: Redeem + History labels and the Bulk / Transfer balance box titles
+   (tools.js .kt-ed-label) turn the same blue while their box has focus (owner, 23 Nov); a deeper blue in light mode */
+.field:focus-within > label, .kt-box:focus-within .kt-ed-label, .kt-field:focus-within .kt-ed-label { color: var(--focus-label); }
+.field:has(.input.is-bad) > label { color: var(--bad); }   /* an invalid field's title is red, like the tools' boxes (beats the focus blue) */
+/* what is wrong, in the label's own line in place of the light hint (app.js .f-err): one line, so the box never moves;
+   the whole sentence is also in the toast and read out through aria-describedby */
+.field > label .f-err { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bad); font-weight: 500; }
+.field > label { min-width: 0; }
+.field > label em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--fg-3); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.tip { margin: 5px 0 0; font-size: 12px; line-height: 1.5; color: var(--fg-3); }
+.tip.is-warn { color: var(--warn); }
+.tip.is-bad { color: var(--bad); }
+/* the 2FA line is empty when idle but keeps its height, so nothing below it jumps when it fills in
+   (one line on wide screens; the live code / warning take two lines on phones) */
+.tip--live { min-height: 1.5em; }
+@media (max-width: 640px) { .tip--live { min-height: 3em; } }
+
+.input {
+  width: 100%; height: 44px; padding: 0 14px; border-radius: var(--r-sm);
+  border: 1px solid var(--line-2); background: var(--field); font-size: 15px;
+  transition: border-color .2s, box-shadow .25s var(--ease), background-color .2s;
+}
+.input::placeholder { color: var(--fg-3); opacity: 1; }
+.input { text-overflow: ellipsis; }   /* a key pattern too long for a phone's box ends in "…", never in half a glyph */
+@media (hover: hover) { .input:hover { border-color: var(--line-3); } }
+.input:focus { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
+.input.mono { font-size: 14px; letter-spacing: .02em; }
+.input--sm { height: 38px; max-width: 240px; font-size: 14px; }
+textarea.input { height: auto; min-height: 120px; padding: 12px 14px; resize: vertical; line-height: 1.7; font-size: 13px; }
+.input.is-bad { border-color: var(--bad); box-shadow: 0 0 0 4px rgba(255,107,129,.12); animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+
+.input-wrap { position: relative; flex: 1; min-width: 0; }
+.input-wrap .input { padding-inline-end: 44px; }
+.reveal-btn {
+  position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%);
+  width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px;
+  background: none; color: var(--fg-3); cursor: pointer; transition: color .2s, transform .2s var(--spring);
+}
+.reveal-btn:active { transform: translateY(-50%) scale(.88); }
+.reveal-btn svg { width: 18px; height: 18px; }
+.reveal-btn.on { color: var(--blue); }
+@media (hover: hover) { .reveal-btn:hover { color: var(--fg); } }
+
+.keyrow { display: flex; gap: 8px; }
+.ok-mark {
+  position: absolute; inset-inline-end: 12px; top: 50%; width: 22px; height: 22px; margin-top: -11px;
+  display: grid; place-items: center; border-radius: 50%; background: var(--good); color: #04140d;
+  transform: scale(0) rotate(-90deg); transition: transform .5s var(--spring);
+}
+.ok-mark svg { width: 13px; height: 13px; }
+.keyrow.verified .ok-mark { transform: none; }
+.keyrow.verified .input { border-color: rgba(61,220,151,.5); }
+
+.balance {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+  margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm);
+  background: rgba(61,220,151,.06); border: 1px solid rgba(61,220,151,.18);
+  animation: panel-in .5s var(--cine);
+}
+.balance.is-warn { background: rgba(242,184,75,.07); border-color: rgba(242,184,75,.25); }
+.balance.is-bad { background: rgba(255,107,129,.07); border-color: rgba(255,107,129,.25); }
+.balance__nums { display: flex; gap: 14px; font-size: 13px; color: var(--fg-2); white-space: nowrap; }
+.balance__nums b { color: var(--fg); font-family: var(--mono); font-weight: 600; }
+.balance__nums .good b { color: var(--good); }
+.balance.is-warn .balance__nums .good b { color: var(--warn); }
+.meter { height: 5px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--good); transform-origin: left; transform: scaleX(0); transition: transform 1s var(--cine); }
+.balance.is-warn .meter i { background: var(--warn); }
+[dir="rtl"] .meter i { transform-origin: right; }
+.balance__lbl { font: 600 11.5px var(--mono); white-space: nowrap; color: var(--good); }
+.balance__lbl.is-warn { color: var(--warn); } .balance__lbl.is-bad { color: var(--bad); }
+
+.submit-row { display: flex; align-items: center; gap: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+.submit-info { flex: 1; min-width: 0; }
+.estimate { margin: 0 0 6px; font: 600 12.5px var(--mono); color: var(--fg-2); }
+.estimate.is-over { color: var(--warn); }
+.fine { display: flex; gap: 8px; margin: 0; font-size: 12px; line-height: 1.55; color: var(--fg-3); }
+.fine svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--good); }
+.note { margin: 0 0 16px; font-size: 13.5px; color: var(--fg-2); }
+
+/* -------------------------------- buttons ------------------------------- */
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 44px; padding: 0 18px; border-radius: var(--r-sm); border: 1px solid transparent; overflow: hidden;
+  font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none; isolation: isolate;
+  transition: transform .25s var(--spring), background-color .2s, border-color .2s, color .2s, opacity .2s, box-shadow .3s var(--ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.btn:active { transform: scale(.96); transition-duration: .1s; }
+.btn[disabled] { opacity: .55; pointer-events: none; }
+.btn:focus-visible, .tab:focus-visible, .chip-btn:focus-visible, .tt:focus-visible, .reveal-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* click ripple (fx.js adds the span; transform + opacity only) */
+.ripple {
+  position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; pointer-events: none; z-index: -1;
+  background: currentColor; opacity: .28; transform: scale(0); animation: ripple .6s var(--ease) forwards;
+}
+@keyframes ripple { to { transform: scale(var(--rs, 30)); opacity: 0; } }
+
+.btn--primary { color: #fff; background: var(--grad); box-shadow: 0 14px 30px -14px rgba(107,120,255,.95), inset 0 1px 0 rgba(255,255,255,.22); text-shadow: 0 1px 2px rgba(30, 18, 86, .38); }   /* the shadow keeps the white label crisp on the light pink end without dulling the colours */
+.btn--primary::after {   /* sheen: a transformed highlight, no repaint */
+  content: ""; position: absolute; inset: 0; transform: translateX(-120%); z-index: -1;
+  background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.3) 50%, transparent 70%);
+  transition: transform .9s var(--cine);
+}
+.btn--primary::before {   /* idle shimmer every few seconds so the CTA reads as alive */
+  content: ""; position: absolute; inset: 0; z-index: -1; transform: translateX(-120%);
+  background: linear-gradient(110deg, transparent 40%, rgba(255,255,255,.18) 50%, transparent 60%);
+  animation: idle-shine 6s var(--ease) 2.5s infinite;
+}
+@keyframes idle-shine { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@media (hover: hover) {
+  .btn--primary:hover { transform: translateY(-2px); box-shadow: 0 20px 40px -16px rgba(107,120,255,1), inset 0 1px 0 rgba(255,255,255,.25); }
+  .btn--primary:hover::after { transform: translateX(120%); }
+}
+.btn--primary .arrow { width: 17px; height: 17px; transition: transform .35s var(--spring); }
+@media (hover: hover) { .btn--primary:hover .arrow { transform: translateX(4px); } }
+[dir="rtl"] .btn--primary .arrow { transform: scaleX(-1); }
+.btn--primary.is-blocked { filter: grayscale(.6); opacity: .7; }
+/* the outage state (app.js outBlock / tools): every key action looks disabled, yet a click still says why */
+.btn.is-blocked { cursor: not-allowed; }
+.btn.is-blocked:not(.btn--primary) { opacity: .5; }
+@media (hover: hover) { .btn.is-blocked:not(.btn--primary):hover { transform: none; } }
+.btn--lg { height: 50px; padding: 0 24px; font-size: 15px; border-radius: 14px; }
+
+.btn--quiet { background: var(--panel-2); border-color: var(--line-2); color: var(--fg); min-width: 92px; }
+@media (hover: hover) { .btn--quiet:hover { border-color: var(--line-3); transform: translateY(-1px); } }
+.btn--ghost { background: transparent; border-color: var(--line-2); color: var(--fg-2); }
+@media (hover: hover) { .btn--ghost:hover { color: var(--fg); border-color: var(--line-3); background: var(--panel-2); } }
+.btn--danger { color: #fff; background: #e0344f; box-shadow: 0 12px 26px -14px rgba(224,52,79,.9); }
+.btn--danger-ghost { color: var(--bad); border-color: rgba(255,107,129,.3); }
+@media (hover: hover) { .btn--danger-ghost:hover { color: var(--bad); border-color: var(--bad); background: rgba(255,107,129,.08); } }
+.btn--sm { height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 9px; }
+.btn.is-copied { color: var(--good); border-color: rgba(61,220,151,.45); }
+
+.spin {
+  width: 16px; height: 16px; border-radius: 50%; flex: none;
+  border: 2px solid currentColor; border-right-color: transparent; opacity: .9;
+  animation: rot .7s linear infinite;
+}
+@keyframes rot { to { transform: rotate(360deg); } }
+
+/* ------------------------------ side cards ------------------------------ */
+.card { padding: 18px; }
+.card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.card__head h2 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.card__head p { margin: 3px 0 0; font-size: 12.5px; color: var(--fg-3); }
+.count { font: 600 11px var(--mono); padding: 2px 7px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--fg-2); }
+
+.live-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3); flex: none; transition: background .3s; }
+.live.running .live-dot { background: var(--good); }
+.live.running .live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--good); animation: ping 1.8s var(--ease) infinite; }
+.live__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+.empty { text-align: center; padding: 18px 8px 8px; }
+.empty p { margin: 12px auto 0; max-width: 270px; font-size: 13px; color: var(--fg-3); }
+.empty__art { display: grid; gap: 6px; width: 170px; margin: 0 auto; }
+.empty__art span { height: 10px; border-radius: 6px; background: var(--line); position: relative; overflow: hidden; }
+.empty__art span::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.06), transparent); animation: shimmer 2.4s ease-in-out infinite; }
+.empty__art span:nth-child(1) { width: 70%; } .empty__art span:nth-child(2) { width: 100%; } .empty__art span:nth-child(3) { width: 45%; }
+.empty__art span:nth-child(2)::after { animation-delay: .2s; } .empty__art span:nth-child(3)::after { animation-delay: .4s; }
+@keyframes shimmer { to { transform: translateX(100%); } }
+
+.checklist { list-style: none; margin: 0; padding: 0; counter-reset: c; display: grid; }
+.checklist li {
+  counter-increment: c; position: relative; padding: 9px 0 9px 34px; font-size: 13.5px; line-height: 1.5;
+  color: var(--fg-2); border-top: 1px solid var(--line);
+}
+[dir="rtl"] .checklist li { padding: 9px 34px 9px 0; }
+.checklist li:first-child { border-top: 0; }
+.checklist li::before {
+  content: counter(c); position: absolute; inset-inline-start: 0; top: 9px;
+  width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+  font: 600 11.5px var(--mono); color: var(--fg-2); background: var(--panel-2); border: 1px solid var(--line-2);
+}
+.checklist a, .gd a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; transition: text-decoration-color .2s; }
+@media (hover: hover) { .checklist a:hover, .gd a:hover { text-decoration-color: var(--blue); } }
+
+/* -------------------------------- tasks --------------------------------- */
+.tasklist { display: grid; gap: 10px; }
+.panel .tasklist:not(:empty) { margin-top: 6px; }
+.task {
+  position: relative; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel-2); overflow: hidden;
+  animation: task-in .6s var(--cine);
+}
+.task::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 2px; background: var(--line-2); }
+.task.tone-run::before { background: linear-gradient(var(--blue), var(--violet)); }
+.task.tone-ok::before { background: var(--good); }
+.task.tone-err::before { background: var(--bad); }
+.task.tone-warn::before, .task.tone-cancel::before { background: var(--warn); }
+@keyframes task-in { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+.task__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 11px 12px; }
+.task__who { display: grid; gap: 2px; min-width: 0; }
+.task__email { display: flex; align-items: center; gap: 7px; min-width: 0; font: 600 13px var(--font); }
+.task__email svg { flex: none; color: var(--fg-3); }
+.task__email span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task__sub { font-size: 10.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task__body { padding: 0 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.task__body > * { min-width: 0; }
+.task__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 99px; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.q { color: var(--fg-2); background: var(--line); }
+.badge.run { color: var(--blue); background: rgba(107,140,255,.12); }
+.badge.run::before { animation: blink 1.1s infinite; }
+.badge.ok { color: var(--good); background: rgba(61,220,151,.12); }
+.badge.err { color: var(--bad); background: rgba(255,107,129,.12); }
+.badge.cancel, .badge.warn { color: var(--warn); background: rgba(242,184,75,.12); }
+@keyframes blink { 50% { opacity: .25; } }
+
+.note-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; background: var(--line); color: var(--fg-2); }
+.note-row svg { flex: none; margin-top: 1px; }
+.note-row .spin { width: 13px; height: 13px; border-width: 1.5px; color: var(--blue); margin-top: 2px; }
+.note-row.is-q { background: rgba(242,184,75,.07); color: var(--fg); }
+.note-row.is-q svg { color: var(--warn); }
+.note-row.is-run { background: rgba(107,140,255,.08); color: var(--fg); }
+.note-row.is-err { background: rgba(255,107,129,.08); color: var(--fg); }
+.note-row.is-err svg { color: var(--bad); }
+.note-row.is-warn { background: rgba(242,184,75,.08); color: var(--fg); }
+.note-row.is-warn svg { color: var(--warn); }
+.note-tag { margin-inline-start: auto; font-size: 10px; opacity: .55; }
+
+.prog { display: grid; gap: 6px; }
+.prog__row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--fg); }
+.prog__step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog__step b { color: var(--fg-3); font-weight: 500; margin-inline-end: 4px; }
+.prog__bar { position: relative; height: 5px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.prog__bar i { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--violet)); transform-origin: left; transition: transform .8s var(--cine); }
+[dir="rtl"] .prog__bar i { transform-origin: right; }
+.prog__bar::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); animation: shimmer 1.6s ease-in-out infinite; }
+.prog__msg { font-size: 11.5px; color: var(--fg-3); }
+
+.steps summary { cursor: pointer; list-style: none; font-size: 11.5px; font-weight: 600; color: var(--fg-3); display: inline-flex; align-items: center; gap: 6px; }
+.steps summary::-webkit-details-marker { display: none; }
+.steps summary::before { content: "▸"; transition: transform .3s var(--spring); display: inline-block; }
+.steps[open] summary::before { transform: rotate(90deg); }
+.steps ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; animation: panel-in .35s var(--cine); }
+.steps li { position: relative; display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--fg-3); padding: 3px 0; }
+.steps li .dot { width: 16px; height: 16px; flex: none; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-2); background: var(--panel); }
+.steps li .dot svg { width: 9px; height: 9px; }
+.steps li.done { color: var(--fg-2); }
+.steps li.done .dot { background: var(--good); border-color: transparent; color: #04140d; }
+.steps li.active { color: var(--fg); font-weight: 600; }
+.steps li.active .dot { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(107,140,255,.18); }
+.steps li.failed { color: var(--bad); } .steps li.failed .dot { border-color: var(--bad); background: rgba(255,107,129,.15); }
+.steps li.cancelled { text-decoration: line-through; }
+
+/* an activated order says so in words - customers never see a result link (owner, 22 Nov) */
+.result-ok { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 9px; background: rgba(61,220,151,.07); border: 1px solid rgba(61,220,151,.22); animation: panel-in .45s var(--cine); color: var(--fg); font-size: 12.5px; line-height: 1.45; }
+.result-ok svg { flex: none; color: var(--good); }
+.task-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px; color: var(--fg-3); }
+.task-meta b { font-weight: 600; } .task-meta .is-warn { color: var(--warn); } .task-meta .is-good { color: var(--good); }
+
+/* ------------------------------- history -------------------------------- */
+.toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.toolbar .sp { flex: 1; }
+.size-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); }
+.size-pick select { height: 32px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--field); font: 500 12.5px var(--mono); cursor: pointer; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; font-size: 12.5px; color: var(--fg-2); }
+.skeleton { border-radius: 12px; background: var(--line); position: relative; overflow: hidden; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.06), transparent); animation: shimmer 1.4s ease-in-out infinite; }
+.panel .empty { padding: 26px 8px; font-size: 13px; color: var(--fg-3); }
+
+/* -------------------------------- modal --------------------------------- */
+.modal {
+  width: min(520px, calc(100% - 28px)); max-height: min(86vh, 760px); padding: 0; border: 1px solid var(--line-2);
+  border-radius: 20px; background: var(--panel); color: var(--fg); overflow: hidden;
+  box-shadow: 0 50px 100px -30px rgba(0,0,0,.85);
+}
+.modal--wide { width: min(680px, calc(100% - 28px)); }
+.modal[open] { display: flex; flex-direction: column; animation: modal-in .45s var(--spring); }
+.modal::backdrop { background: rgba(3, 4, 8, .72); animation: fade-in .3s var(--ease); }
+.modal.is-fallback[open] { position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 210; }
+.modal-shade { position: fixed; inset: 0; z-index: 200; background: rgba(3, 4, 8, .72); animation: fade-in .3s var(--ease); }
+/* copy blocked (some in-app browsers): the text to copy is shown here, selected, to copy by hand */
+.copy-box {
+  width: 100%; min-height: 76px; max-height: 40vh; margin: 12px 0 0; padding: 10px 12px; border-radius: 11px;
+  border: 1px solid var(--line-2); background: var(--field); font: 12.5px/1.6 var(--mono); resize: vertical;
+  white-space: pre-wrap; word-break: break-all; overflow: auto;
+}
+:root[data-theme="light"] .modal::backdrop { background: rgba(15, 23, 42, .4); }
+@keyframes modal-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+@keyframes fade-in { from { opacity: 0; } }
+.modal__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.modal__head h3 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.modal__x { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 9px; background: none; color: var(--fg-3); cursor: pointer; transition: color .2s, background .2s, transform .3s var(--spring); }
+.modal__x svg { width: 17px; height: 17px; }
+@media (hover: hover) { .modal__x:hover { color: var(--fg); background: var(--panel-2); transform: rotate(90deg); } }
+.modal__body { padding: 18px 20px; overflow-y: auto; }
+.modal__text { margin: 0; font-size: 14px; line-height: 1.65; color: var(--fg-2); white-space: pre-line; word-break: break-word; }
+.modal__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.modal__actions { display: flex; gap: 8px; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); cursor: pointer; user-select: none; }
+.check input { width: 16px; height: 16px; accent-color: var(--blue); -webkit-appearance: auto; appearance: auto; }
+
+.gd { display: grid; gap: 20px; }
+.gd h4 { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
+.gd-steps { list-style: none; margin: 0; padding: 0; counter-reset: g; display: grid; gap: 10px; }
+.gd-steps li { counter-increment: g; position: relative; display: grid; gap: 2px; padding-inline-start: 38px; font-size: 13.5px; color: var(--fg-2); }
+.gd-steps li::before {
+  content: counter(g); position: absolute; inset-inline-start: 0; top: 0; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; font: 600 12px var(--mono); color: #fff; background: var(--grad);   /* 600: the mono files stop there (no faux bold) */
+}
+.gd-steps b { color: var(--fg); font-size: 14px; }
+.gd-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 6px; font-size: 13.5px; color: var(--fg-2); }
+.gd-warn { margin: 10px 0 0; font-size: 12.5px; color: var(--warn); }
+
+/* -------------------------------- footer -------------------------------- */
+.foot {
+  position: relative; z-index: 1; width: min(1240px, 100% - 40px - env(safe-area-inset-left) - env(safe-area-inset-right)); margin: 28px auto 0; padding: 18px 0 24px;
+  display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  border-top: 1px solid var(--line); font-size: 12px; color: var(--fg-3);
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+.foot p { margin: 0; max-width: 640px; }
+
+/* -------------------------------- toasts -------------------------------- */
+.toasts { position: fixed; bottom: calc(20px + env(safe-area-inset-bottom)); inset-inline-end: 20px; z-index: 100; display: grid; gap: 8px; width: min(370px, calc(100% - 32px)); }
+.toast {
+  display: flex; gap: 11px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r);
+  background: var(--panel-2); border: 1px solid var(--line-2); box-shadow: 0 24px 48px -20px rgba(0,0,0,.75);
+  animation: toast-in .5s var(--spring);
+}
+.toast.out { animation: toast-out .3s var(--ease) forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(14px) scale(.95); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(8px) scale(.96); } }
+.toast svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.toast.ok svg { color: var(--good); } .toast.err svg { color: var(--bad); } .toast.info svg { color: var(--blue); }
+.toast p { margin: 0; font-size: 13.5px; } .toast .ti { font-weight: 600; }
+.toast small { color: var(--fg-2); font-size: 12.5px; }
+
+#confetti { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+
+/* theme switch fallback path (View Transitions) — the coin path is the default */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* ------------------------------ responsive ------------------------------ */
+@media (max-height: 760px) and (min-width: 641px) {
+  .intro .pill { display: none; }
+  .intro h1 { margin-top: 4px; }
+}
+@media (max-width: 1060px) {
+  .shell { grid-template-columns: 1fr; max-width: 760px; }
+}
+@media (max-width: 640px) {
+  body { font-size: 14.5px; }
+  .top__in, .shell, .foot { width: calc(100% - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+  .top__in { height: 60px; }
+  .top__right { gap: 6px; }
+  /* phones keep EVERY header control the desktop has (owner, 23 Nov: "mobile doesn't have a prepare symbol at top right as
+     the laptop has"): status, Prepare your Gmail, Guide, language, theme. The words give way to the symbols; they stay in
+     the page for screen readers (visually hidden, never display: none, so each button keeps its name) */
+  .status { position: relative; justify-content: center; width: 36px; padding: 0; }
+  .status > span[data-i18n], .guide-btn > span[data-i18n], .play-chip > span[data-i18n] {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .guide-btn, .play-chip { padding: 0; width: 36px; }
+  .intro { margin-bottom: 12px; }
+  .intro__pills { gap: 6px; }
+  .intro .pill { height: 27px; font-size: 12px; }
+  .intro h1 { font-size: 28px; margin-top: 8px; }
+  .intro p { font-size: 14px; line-height: 1.45; }
+  .field { margin-bottom: 11px; }
+  .field > label { margin-bottom: 5px; }
+  .flow { margin: 4px 0 10px; }
+  .tip { font-size: 11.5px; }
+  .submit-row { padding-top: 12px; }
+  .tabs { margin: 8px; }
+  .tab { font-size: 12.5px; padding: 0 4px; }
+  .panel { padding: 6px 16px 18px; }
+  .flow__s { font-size: 11.5px; gap: 6px; }
+  .flow__s:not(:last-child)::after { margin: 0 6px; }
+  .grid2 { grid-template-columns: 1fr; }
+  .submit-row { flex-direction: column-reverse; align-items: stretch; gap: 12px; }
+  .submit-row .btn { width: 100%; }
+  .balance { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .balance__nums { flex: 1 1 auto; }
+  .balance__lbl { white-space: normal; text-align: end; }
+  .balance .meter { order: 3; flex: 1 0 100%; }
+  .toasts { inset-inline: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: auto; }
+  .modal__foot { flex-direction: column-reverse; align-items: stretch; }
+  .modal__actions { justify-content: flex-end; flex-wrap: wrap; }
+  /* a long label (Russian "Смотреть инструкцию" at 320px) takes a row of its own and may wrap - never clipped */
+  .modal__actions .btn { flex: 1 1 auto; min-width: 0; height: auto; min-height: 44px; padding-block: 9px; white-space: normal; line-height: 1.25; text-align: center; }
+}
+@media (max-width: 560px) {
+  .flow__t { display: none; }
+  .flow__s.is-now .flow__t { display: block; }
+  .flow__s:not(.is-now) { flex: 0 1 auto; }
+  .flow__s:not(.is-now):not(:last-child)::after { width: 18px; flex: none; }
+}
+@media (max-width: 470px) {   /* five controls need the row: the mark stays, the name is the headline right below it */
+  .brand__name { display: none; }
+}
+@media (max-width: 430px) {
+  .brand { font-size: 15px; gap: 8px; }
+}
+@media (max-width: 360px) {
+  .top__right { gap: 5px; }
+  .lang-btn .lang-code, .lang-btn .chev { display: none; }
+  .lang-btn { padding: 0; width: 36px; }
+  .brand { font-size: 14px; gap: 7px; }
+  .tab { font-size: 12px; }
+}
+
+@media (pointer: coarse) {
+  .input, .input.mono, .input--sm, textarea.input, .size-pick select { font-size: 16px; }
+  .pool { animation: none; }
+  .reveal-btn { width: 44px; height: 44px; inset-inline-end: 0; }   /* the input's full height at its end */
+  /* touch: 44px for every control a finger aims at (the header's boxed pills keep their look, one size up) */
+  .btn--sm { height: 44px; }
+  .chip-btn, .status { height: 44px; min-width: 44px; }
+  .tt { width: 44px; height: 44px; }
+  .brand { padding: 5px; margin: -5px; }
+  .lang-menu button { min-height: 44px; }
+  .tabs .tab { min-height: 44px; }
+  /* small inline triggers keep their size; an invisible margin takes the finger (never over a neighbouring field) */
+  .watch-chip, .linkish, .foot-link, .pill--play { position: relative; }
+  .watch-chip::after { content: ""; position: absolute; inset: -6px -3px; }
+  .pill--play::after { content: ""; position: absolute; inset: -9px -2px; }
+  .watch-btn::after { content: ""; position: absolute; inset: -10px -4px -4px; }   /* 38px: it sits between two fields */
+  .linkish::after, .foot-link::after { content: ""; position: absolute; inset: -13px -6px; }
+}
+@media (pointer: coarse) and (max-width: 319px) {   /* below the 320px floor (folded phones, 280px): the 36px boxes again */
+  .chip-btn, .status { height: 36px; min-width: 36px; }
+  .tt { width: 36px; height: 36px; }
+  .top__right { gap: 4px; }
+}
+@media (max-width: 640px) {
+  .keyrow .btn--quiet { min-width: 0; padding: 0 16px; }
+}
+@media (min-width: 1700px) {
+  .top__in, .shell, .foot { width: min(1360px, 100% - 80px); }
+  .shell { grid-template-columns: minmax(0, 1fr) 420px; }
+}
+@media (forced-colors: active) {
+  .btn, .input, .card, .frame, .tab.on, .chip-btn, .tt-f, .tt-b { border: 1px solid CanvasText; }
+  .pool, .grain, .frame__glow { display: none; }
+}
+
+/* low-power / reduced motion: everything still works, nothing drifts */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  #tvl, #tvr { display: none !important; }
+}
+html.lowfx .pool, html.lowfx .grain { animation: none !important; }
+
+/* =========================================================================
+   LAYER 3 — colour, light and motion (still compositor-only; measured)
+   ========================================================================= */
+:root {
+  --bg: #05060a;
+  --panel: #0b0d14;
+  --panel-2: #10131c;
+  --field: #07080d;
+  --blue: #7aa2ff;
+  --violet: #a58bff;
+  --rose: #ff8fc7;
+  --mint: #5ef2c0;
+  --amber: #ffd27a;
+  --grad: linear-gradient(120deg, #5b8cff 0%, #8b6dff 45%, #d071c0 80%, #ff8fa8 100%);
+  --grad-text: linear-gradient(95deg, #b9cbff 0%, #cdb9ff 28%, #ffb8dc 52%, #b8f3e2 76%, #b9cbff 100%);
+  --focus-label: #7aa2ff;   /* box titles while focused: 7.8:1 on the panel */
+}
+:root[data-theme="light"] { --mint: #0b8f6a; --amber: #a86b00; --focus-label: #2f55e4; /* 5.9:1 on white, 5.6:1 on --panel-2 */ }
+
+/* utilities that replace inline styles (the CSP forbids them) */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.skeleton--lg { height: 96px; }
+.offscreen-copy { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; }
+
+/* local flags (no CDN) */
+.fi { display: inline-block; width: 22px; height: 16px; background: center / cover no-repeat; border-radius: 3px; }
+.fi-vn { background-image: url(flags/vn.svg); } .fi-gb { background-image: url(flags/gb.svg); }
+.fi-cn { background-image: url(flags/cn.svg); } .fi-sa { background-image: url(flags/sa.svg); }
+.fi-ru { background-image: url(flags/ru.svg); } .fi-id { background-image: url(flags/id.svg); }
+
+/* Arabic: same layout as every language; the text itself still reads right-to-left per line */
+.rtl-text :where([data-i18n], [data-i18n-html], p, li, h1, h2, h3, h4, small, .ti, .tip, .note-row span, .badge,
+  .estimate, .balance__lbl, .balance__nums span, .modal__text, .prog__step, .prog__msg, .task__sub, .check span,
+  #announceText) { unicode-bidi: plaintext; }
+/* ...and every block sits on the LEFT, exactly like English (the page never mirrors) */
+.rtl-text :where([data-i18n], [data-i18n-html], p, li, h1, h2, h3, h4, small, .ti, .tip, .note-row span, .estimate,
+  .modal__text, .prog__msg, .check span, #announceText):not(.empty *) { text-align: left; }
+/* Arabic words inside mono runs (auto-start tag, "updated", "charged", page label, footer): digits and Latin keep the
+   mono face, Arabic falls to the system's proportional Arabic font instead of a stretched fixed-width fallback */
+.rtl-text :where(.mono, .note-tag) { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; }
+
+/* ---- aurora halo: soft beams around the console, turning slowly (transform only) ---- */
+.stage { position: relative; }
+.stage > .frame { z-index: 1; }
+.halo {
+  position: absolute; inset: -46px -34px; z-index: 0; pointer-events: none; overflow: hidden; border-radius: 48px; opacity: .62;
+  display: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent 100%);
+          mask-image: radial-gradient(closest-side, #000 72%, transparent 100%);
+}
+.halo::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 140%; aspect-ratio: 1; margin-left: -70%;
+  transform: translateY(-50%) rotate(0deg); will-change: transform;
+  background: conic-gradient(from 0deg,
+    transparent 0 8%, rgba(122,162,255,.55) 16%, transparent 27%,
+    transparent 40%, rgba(255,143,199,.42) 52%, transparent 63%,
+    transparent 70%, rgba(94,242,192,.34) 80%, transparent 90%);
+}
+html.fx-halo .halo { display: block; animation: halo-in 1.4s var(--ease) both; }
+html.fx-halo .halo::before { animation: halo-spin 28s linear infinite; }
+@keyframes halo-in { from { opacity: 0; } }
+@keyframes halo-spin { to { transform: translateY(-50%) rotate(360deg); } }
+:root[data-theme="light"] .halo { opacity: .38; }
+@media (pointer: coarse) { .halo::before { animation: none; } }
+html.lowfx .halo::before { animation: none; }
+
+/* ---- headline: a gradient stroke draws itself under the product name ---- */
+.intro h1 .grad { position: relative; display: inline-block; padding-bottom: .04em; }
+.intro h1 .grad::after {
+  content: ""; position: absolute; left: 1%; right: 1%; bottom: -.04em; height: .075em; border-radius: 1em;
+  background: var(--grad); transform: scaleX(0); transform-origin: left; opacity: .85;
+  animation: swash 1.2s var(--cine) 1.15s forwards;
+}
+@keyframes swash { to { transform: scaleX(1); } }
+
+/* ---- primary button: magnetic offset (fx.js sets --mx/--my) ---- */
+.btn--primary { transform: translate(var(--mx, 0px), var(--my, 0px)); }
+@media (hover: hover) { .btn--primary:hover { transform: translate(var(--mx, 0px), calc(var(--my, 0px) - 2px)); } }
+.btn--primary:active { transform: translate(var(--mx, 0px), var(--my, 0px)) scale(.96); }
+/* ...resting on whole pixels: fx.js steps by 0.1px, and a label left between two pixels is painted soft (measured 0.94
+   sharpness in Chromium, 0.92 in WebKit, 1.00 on whole pixels); the .25s transform transition still glides between steps.
+   @supports: a var() value cannot fall back to the rule above at parse time */
+@supports (width: round(1.6px, 1px)) {
+  .btn--primary { transform: translate(round(var(--mx, 0px), 1px), round(var(--my, 0px), 1px)); }
+  @media (hover: hover) { .btn--primary:hover { transform: translate(round(var(--mx, 0px), 1px), calc(round(var(--my, 0px), 1px) - 2px)); } }
+  .btn--primary:active { transform: translate(round(var(--mx, 0px), 1px), round(var(--my, 0px), 1px)) scale(.96); }
+}
+
+/* ---- toasts: countdown line ---- */
+.toast { position: relative; overflow: hidden; }
+.toast__life {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; transform-origin: left; opacity: .7;
+  background: var(--blue); animation: life linear forwards;
+}
+.toast.ok .toast__life { background: var(--good); } .toast.err .toast__life { background: var(--bad); }
+@keyframes life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ---- live panel: a light runs across the top while jobs are running ---- */
+.live { overflow: hidden; overflow: clip; }   /* clip: the running light must not turn the card into a sideways scroller */
+.live::before {
+  content: ""; position: absolute; top: 0; left: 0; width: 35%; height: 2px; opacity: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--mint), transparent);
+}
+.live.running::before { opacity: .9; animation: sweep 2.2s var(--ease) infinite; }
+
+/* ---- success: seal draws itself, card pulses once ---- */
+.result-ok .seal { width: 18px; height: 18px; flex: none; color: var(--good); }
+.seal circle { stroke-dasharray: 63; stroke-dashoffset: 63; animation: draw .7s var(--ease) forwards; }
+.seal path { stroke-dasharray: 16; stroke-dashoffset: 16; animation: draw .45s .55s var(--ease) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+/* a card rebuilt in the same state (app.js replaceCard adds .is-settled) shows its success box as it already was */
+.task.is-settled .result-ok { animation: none; }
+.task.is-settled .seal circle, .task.is-settled .seal path { animation: none; stroke-dashoffset: 0; }
+.task.just-done { animation: done-glow 2.4s var(--ease) 1; }
+@keyframes done-glow {
+  0% { box-shadow: 0 0 0 0 rgba(94,242,192,0); }
+  18% { box-shadow: 0 0 0 2px rgba(94,242,192,.6), 0 0 46px 2px rgba(94,242,192,.22); }
+  100% { box-shadow: 0 0 0 0 rgba(94,242,192,0); }
+}
+
+/* ---- richer accents ---- */
+.badge.ok { color: var(--mint); background: rgba(94,242,192,.12); }
+:root[data-theme="light"] .badge.ok { color: var(--good); background: rgba(11,127,83,.1); }
+.task.tone-ok::before { background: linear-gradient(var(--mint), var(--good)); }
+.flow__s.is-done .flow__n { background: linear-gradient(135deg, var(--mint), #3ddc97); }
+.prog__bar i { background: linear-gradient(90deg, var(--blue), var(--violet) 60%, var(--rose)); }
+.brand__mark::after { background: radial-gradient(closest-side, rgba(165,139,255,.45), transparent); }
+.status > i:not(.sym) { box-shadow: 0 0 10px currentColor; color: var(--good); }
+
+@media (prefers-reduced-motion: reduce) {
+  .intro h1 .grad::after { transform: scaleX(1); }
+  .seal circle, .seal path { stroke-dashoffset: 0; }
+}
+
+/* the halo must never widen the page (phones scrolled sideways by 20px) */
+html, body { overflow-x: clip; }
+@media (max-width: 640px) { .halo { inset: -28px -6px; } }
+
+
+/* =========================================================================
+   LAYER 4 - Gmail guide triggers + the live 6-digit code under the 2FA key
+   (the guide itself is styled in guide.css, loaded on first use)
+   ========================================================================= */
+.intro__pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pill--play {
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--fg); cursor: pointer; padding: 0 12px 0 5px;
+  background: linear-gradient(var(--panel), var(--panel)) padding-box, var(--grad) border-box; border: 1px solid transparent;
+  transition: transform .25s var(--spring), box-shadow .3s;
+}
+.pill--play em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--fg-3); padding-left: 7px; border-left: 1px solid var(--line-2); }
+.pill--play:active { transform: scale(.96); }
+@media (hover: hover) { .pill--play:hover { transform: translateY(-1px); box-shadow: 0 10px 24px -12px rgba(107, 120, 255, .8); } }
+
+.play-chip { color: var(--fg); }
+.play-chip > svg { width: 11px; height: 11px; color: #8f7bff; }   /* "> svg": never the animated symbol's own parts */
+
+.field--watch { position: relative; }
+.field--watch > label { padding-right: 132px; }
+.watch-btn {
+  position: absolute; right: 0; top: -3px; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px 0 7px;
+  border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); color: var(--fg-2);
+  font: 600 11.5px/1 var(--font); cursor: pointer; white-space: nowrap; transition: color .2s, border-color .2s, transform .2s var(--spring);
+}
+.watch-btn > svg { width: 9px; height: 9px; color: #8f7bff; }
+.watch-btn:active { transform: scale(.95); }
+@media (hover: hover) { .watch-btn:hover { color: var(--fg); border-color: var(--line-3); } }
+/* checklist item 1: open the video guide at its payments / Family steps */
+.cl-watch { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.watch-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px;
+  border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel-2); color: var(--fg-2);
+  font: 600 12px/1 var(--font); cursor: pointer; white-space: nowrap; transition: color .2s, border-color .2s, transform .2s var(--spring);
+}
+.watch-chip > svg { width: 9px; height: 9px; flex: none; color: #8f7bff; }
+.watch-chip:active { transform: scale(.95); }
+.watch-chip:focus-visible, .watch-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (hover: hover) { .watch-chip:hover { color: var(--fg); border-color: var(--line-3); } }
+@media (pointer: coarse) { .watch-chip { height: 32px; } }
+
+.card__acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.card__play > svg { width: 10px; height: 10px; color: #8f7bff; margin-right: 2px; }
+
+.tip.is-ok { color: var(--good); }
+.tip .totp { font-family: var(--mono); font-weight: 600; color: var(--fg); letter-spacing: .06em; padding: 1px 6px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line-2); line-height: 1; }   /* line-height 1: the mono glyph box must not make the reserved line taller */
+.tip .totp-s { font-variant-numeric: tabular-nums; }
+
+.input.is-glow { animation: field-glow 1.6s var(--ease); }
+@keyframes field-glow {
+  0% { box-shadow: 0 0 0 0 rgba(138, 107, 232, .65); }
+  35% { box-shadow: 0 0 0 6px rgba(138, 107, 232, .28); }
+  100% { box-shadow: 0 0 0 0 rgba(138, 107, 232, 0); }
+}
+/* the same attention glow on the input's wrapper (app.js glow() -> .input-wrap.is-glow): a ring whose OPACITY animates on
+   the compositor instead of an animated box-shadow. Every Redeem input sits in an .input-wrap (the email in a plain one). */
+.input-wrap--plain .input { padding-inline-end: 14px; }
+.input-wrap::after {
+  content: ""; position: absolute; inset: 0; border-radius: var(--r-sm); pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 1px rgba(138, 107, 232, .75), 0 0 0 6px rgba(138, 107, 232, .3);
+}
+.input-wrap.is-glow::after { animation: wrap-glow 1.6s var(--ease); }
+@keyframes wrap-glow { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .input.is-glow, .input-wrap.is-glow::after { animation: none; } }
+
+
+/* =========================================================================
+   LAYER 5 - what is left of the 2026-11-22 "restraint" pass. The owner turned
+   it down (22 Nov: the earlier, bigger type, the colours and the animations
+   were better), so its ghost header, small uppercase labels, hairline inputs,
+   calm button and hairline cards are gone and layers 1-3 rule again. Kept:
+   - the headline stays the bold gradient product name with its drawn
+     underline (layer 3) - the owner prefers it to the serif accent tried here;
+   - the requirement card's heading lets its two buttons (Video guide + Full
+     guide) drop under the title on a narrow card instead of squeezing it;
+   - Arabic and Chinese labels are never letter-spaced (spacing pulls joined
+     Arabic letters apart; CJK needs none);
+   - the owner's light-mode shimmer for the placeholder lines (below).
+   ========================================================================= */
+.card__head { flex-wrap: wrap; row-gap: 10px; }
+.card__acts { flex-wrap: nowrap; }
+.rtl-text .field > label, :lang(zh) .field > label { letter-spacing: 0; }
+
+/* owner request (22 Nov): the Live tasks placeholder lines and loading skeletons shine in dark mode but the white sweep vanished
+   on the pale light-mode lines - in light mode the running light is the brand blue-violet on a slightly darker line */
+:root[data-theme="light"] .empty__art span, :root[data-theme="light"] .skeleton { background: rgba(15, 23, 42, .085); }
+:root[data-theme="light"] .empty__art span::after, :root[data-theme="light"] .skeleton::after {
+  background: linear-gradient(90deg, transparent, rgba(74, 98, 232, .32) 45%, rgba(124, 92, 240, .34) 55%, transparent);
+}
+
+
+/* =========================================================================
+   LAYER 6 - Bulk / Transfer tabs, tracked orders, card actions, the
+   lost-reply note (2026-11-22). Same tokens and components as above; every
+   motion is transform/opacity; the Redeem tab keeps its one-screen height.
+   ========================================================================= */
+
+/* four glass tabs where the width is short: a long label wraps to two centred lines, every segment keeps the
+   same height (grid rows stretch) and the pill always covers the whole segment */
+.gsw__b { -webkit-user-select: none; user-select: none; }
+@media (max-width: 640px) {
+  .gsw__b { white-space: normal; line-height: 1.15; }   /* every glass switch: a long label wraps, centred, never overflows */
+  .tab { white-space: normal; min-height: 40px; padding: 3px 4px; font-size: 12.5px; }
+}
+@media (max-width: 360px) { .tab { font-size: 11.5px; letter-spacing: -.01em; } }
+
+/* the quiet pointer to Bulk that replaced the old "several accounts" box (one line, never taller) */
+.bulk-hint {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; margin: -1px 0 12px; min-width: 0;
+  font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--fg-2); white-space: nowrap;
+}
+.bulk-hint > svg { width: 15px; height: 15px; flex: none; color: var(--violet); }
+.bulk-hint > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* one line always: the question gives way, the link never */
+.bulk-hint .linkish { flex: none; }
+@media (max-width: 400px) {   /* the smallest phones: the link may take its own line rather than cut the question */
+  .bulk-hint > svg { display: none; }
+  .bulk-hint { flex-wrap: wrap; row-gap: 0; white-space: normal; }
+  .bulk-hint > span { overflow: visible; }
+}
+.linkish {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-3);
+  text-underline-offset: 3px; transition: color .2s, text-decoration-color .2s;
+}
+.linkish svg { width: 13px; height: 13px; flex: none; transition: transform .35s var(--spring); }
+.linkish:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+@media (hover: hover) {
+  .linkish:hover { color: var(--blue); text-decoration-color: var(--blue); }
+  .linkish:hover svg { transform: translateX(3px); }
+}
+@media (max-width: 640px) { .bulk-hint { margin-bottom: 8px; font-size: 12px; } }
+
+/* Bulk + Transfer panels before tools.js arrives */
+.tools-wait, .tools-fail {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 220px; padding: 24px 12px;
+  color: var(--fg-3); font-size: 13px; text-align: center;
+}
+.tools-wait .spin { width: 15px; height: 15px; border-width: 1.5px; color: var(--blue); }
+.tools-fail { flex-direction: column; color: var(--fg-2); font-size: 13.5px; }
+.tools-fail > svg { width: 22px; height: 22px; color: var(--warn); }
+.tools-fail p { margin: 0; max-width: 340px; line-height: 1.55; }
+
+/* the lost-reply note takes the place of the fine print (so the form never grows) */
+.submit-note {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0;
+  font-size: 12.5px; line-height: 1.55; color: var(--fg); animation: panel-in .4s var(--cine);
+}
+.submit-note .spin { width: 13px; height: 13px; border-width: 1.5px; color: var(--blue); }
+.submit-note > svg { width: 15px; height: 15px; flex: none; }
+.submit-note.is-warn { color: var(--warn); }
+.submit-note.is-warn .submit-note__t { color: var(--fg); }
+.submit-note.is-nudge { animation: nudge .45s var(--spring); }
+@keyframes nudge { 25% { transform: translateX(-4px); } 55% { transform: translateX(4px); } 80% { transform: translateX(-2px); } }
+.submit-info.has-note .fine { display: none; }
+
+/* order cards: actions, next steps, a ring that finds the card */
+.task__foot { align-items: flex-end; }
+.task__acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }
+.task__acts .btn { gap: 6px; }
+.task__acts .btn svg { width: 13px; height: 13px; flex: none; }
+.btn--gem {
+  color: var(--fg); border: 1px solid transparent;
+  background: linear-gradient(var(--panel-2), var(--panel-2)) padding-box, var(--grad) border-box;
+}
+@media (hover: hover) { .btn--gem:hover { color: var(--fg); background: linear-gradient(var(--panel), var(--panel)) padding-box, var(--grad) border-box; } }
+.btn--retry { color: var(--fg); }
+.note-row__t { display: grid; gap: 5px; min-width: 0; }
+.next-step {   /* a hanging indent: the arrow sits in the margin, text and link flow as one line of prose */
+  position: relative; margin: 0; padding: 6px 0 0; padding-inline-start: 18px;
+  border-top: 1px solid rgba(255, 107, 129, .14); font-size: 12px; line-height: 1.5; color: var(--fg-2);
+}
+.next-step .nx-ico { position: absolute; inset-inline-start: 0; top: 9px; width: 12px; height: 12px; color: var(--bad); opacity: .8; }
+.next-step a { margin-inline-start: 6px; color: var(--blue); font-weight: 600; text-decoration: none; white-space: nowrap; }
+:root[data-theme="light"] .next-step { border-top-color: rgba(196, 42, 64, .14); }
+@media (hover: hover) { .next-step a:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.task::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: inset 0 0 0 1.5px var(--blue), inset 0 0 22px rgba(107, 140, 255, .16);
+}
+.task.is-flash::after { animation: ring-flash 2.4s var(--ease) 1; }
+.task.just-done { animation: none; }
+.task.just-done::after { box-shadow: inset 0 0 0 1.5px var(--mint), inset 0 0 26px rgba(94, 242, 192, .2); animation: ring-flash 2.4s var(--ease) 1; }
+@keyframes ring-flash { 0% { opacity: 0; } 14% { opacity: 1; } 42% { opacity: .3; } 58% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Live tasks: orders from Bulk and from other keys */
+.others { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.others__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.others__head h3 {
+  display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0;
+  font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; color: var(--fg);
+}
+.rtl-text .others__head h3, :lang(zh) .others__head h3 { letter-spacing: 0; }
+.others__head .btn--sm { height: 30px; padding: 0 10px; font-size: 12px; }
+@media (pointer: coarse) { .others__head .btn--sm { height: 44px; } }
+.others__more { width: 100%; margin-top: 10px; }
+
+/* footer: clear this tab's saved data */
+.foot__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
+.foot-link {
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--fg-3);
+  text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; transition: color .2s;
+}
+.foot-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
+@media (hover: hover) { .foot-link:hover { color: var(--fg); text-decoration-color: var(--fg-3); } }
+
+/* light theme: the progress shimmer must read on the pale track too */
+:root[data-theme="light"] .prog__bar::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .7), transparent); }
+:root[data-theme="light"] .btn--gem { background: linear-gradient(#fff, #fff) padding-box, var(--grad) border-box; }
+
+/* short desktop screens (1280x680 and the like): the whole Redeem flow - key checked, account typed - stays above
+   the fold in every language. Only spacing tightens; type sizes and the layout stay the same. */
+@media (max-height: 760px) and (min-width: 641px) {
+  .intro { margin-bottom: 10px; }
+  .intro h1 { margin-bottom: 2px; }
+  .flow { margin: 10px 0 11px; }
+  .field { margin-bottom: 10px; }
+  .field > label { margin-bottom: 6px; }
+  .balance { margin-top: 7px; padding-block: 6px; }
+  .tip { margin-top: 4px; line-height: 1.45; }
+  .bulk-hint { margin: -2px 0 9px; line-height: 1.4; }
+  .submit-row { padding-top: 11px; }
+  .estimate { margin-bottom: 3px; }
+  .fine { line-height: 1.45; }
+}
+
+/* off-screen parts are not rendered until they come near the viewport (find-in-page and focus still reach them):
+   up to 100 History rows, and - in one column (phones, tablets) - the requirement card and the footer below the form */
+#histList > .task { content-visibility: auto; contain-intrinsic-size: auto none auto 150px; }   /* height only: a width estimate widened the column (QAF-1) */
+/* ...but never the last 20 (KS2, agent E): a card drawn for the first time grows from its 150 px estimate, so when the
+   pager was scrolled into view the cards drawn above it pushed it down under the finger (Next 628 -> 739 px one frame
+   later; WebKit has no scroll anchoring to hide it). The pager's screen and the drawing margin above it are always
+   real now: 10 / 20 per page draw everything (as cheap as before), 50 / 100 still skip the rest (measured 4x CPU) */
+#histList > .task:nth-last-child(-n+20) { content-visibility: visible; contain-intrinsic-size: none; }
+/* (the requirement card and the footer are no longer skipped on phones: their 600 / 110 px width estimate made the
+   side column 638 px wide inside a 292-362 px screen - the 12-month site's QAF-1) */
+
+/* Arabic: the new text blocks flow right-to-left per line, the layout stays put */
+.rtl-text :where(.next-step span, .submit-note__t, .others__head h3 span, .tools-wait span, .tools-fail p, .bulk-hint span, .note-row__t span) { unicode-bidi: plaintext; }
+.rtl-text :where(.tools-fail p) { text-align: center; }
+
+/* ===== LAYER 7 - ANIMATED SYMBOLS (dr-icons) ===== */
+/* Three original vector symbols in the family of the language globe (glossy light blue, dark-blue line work, a soft
+   breathing halo): Operational = two meshing gears (10 and 7 teeth turning 7:10, so the teeth never slip) under a
+   motion arrow, Guide = an open book whose pages flap, Prepare = a page getting ready (its bar fills, an @ pops in, a
+   bell rings). The art is drawn once in index.html's sprite; every moving part is its own <svg> box moved by transform /
+   opacity only, so Chrome, Firefox and Safari all run it on the compositor (an animated SVG child is main-thread work in
+   Safari): no animated filter, blur, stroke, size or position. While a modal is open app.js / guide.js pause them with
+   the page's other endless animations (Web Animations API - no "html.x *" rule here). The base styles are the still
+   pose that reduced motion shows: bar full, @ shown, pages flat, gears meshed. Nothing here is scaled at rest. */
+.sym {
+  --sym: 20px; --sym-glow: rgba(125, 211, 252, .5);
+  position: relative; display: inline-block; flex: none; width: var(--sym); height: var(--sym);
+  vertical-align: middle; pointer-events: none;
+}
+.sym::before {   /* the globe's halo: a static soft shape whose opacity / scale breathe */
+  content: ""; position: absolute; inset: -22%; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--sym-glow), transparent);
+  animation: sym-glow 3s ease-in-out infinite;
+}
+@keyframes sym-glow { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.1); } }
+i.sym > svg { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; overflow: visible; }
+.sym__gw { opacity: .62; }   /* the globe's drop-shadow, as a static blurred silhouette (sprite #sym-soft): drawn once */
+.sym__gw use { fill: var(--sym-gw, #7dd3fc); }
+
+/* ---- Operational: the status pill's classes drive colour and motion (the footer copy follows #footStatus's key) ---- */
+.sym--ops { --sym-glow: rgba(61, 220, 151, .42); --sym-gw: #3ddc97; --ops-arw: var(--good); }
+.ops__a path { fill: none; stroke: var(--ops-arw); stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+.ops__g1 use, .ops__g2 use { stroke-width: .65; stroke-linejoin: round; }
+.ops__g1 use { fill: url(#sym-gG); stroke: #04704c; }
+.ops__g2 use { fill: url(#sym-gB); stroke: #0b4f8a; }
+.ops__g1 { transform-origin: 40% 40.42%; animation: ops-cw 9s linear infinite; }      /* the hub centres, in % of the box */
+.ops__g2 { transform-origin: 64.15% 66.32%; animation: ops-ccw 6.3s linear infinite; } /* 9 s x 7/10: the teeth stay meshed */
+@keyframes ops-cw { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes ops-ccw { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+/* service maintenance (.is-warn): amber, turning slowly */
+.is-warn > .sym--ops, #footStatus[data-i18n="status_down"] + .sym--ops { --sym-glow: rgba(242, 184, 75, .42); --sym-gw: #f2b84b; --ops-arw: var(--warn); }
+.is-warn > .sym--ops :is(.ops__g1, .ops__g2) use, #footStatus[data-i18n="status_down"] + .sym--ops :is(.ops__g1, .ops__g2) use { fill: url(#sym-gA); stroke: #8a4b06; }
+.is-warn > .sym--ops .ops__g1, #footStatus[data-i18n="status_down"] + .sym--ops .ops__g1 { animation-duration: 24s; }
+.is-warn > .sym--ops .ops__g2, #footStatus[data-i18n="status_down"] + .sym--ops .ops__g2 { animation-duration: 16.8s; }
+/* service issue (.is-down - also the owner's maintenance switch): red; a tiny jam shake, then the gears stand still */
+.is-down > .sym--ops, #footStatus[data-i18n="status_issue"] + .sym--ops { --sym-glow: rgba(255, 107, 129, .45); --sym-gw: #ff6b81; --ops-arw: var(--bad); }
+.is-down > .sym--ops :is(.ops__g1, .ops__g2) use, #footStatus[data-i18n="status_issue"] + .sym--ops :is(.ops__g1, .ops__g2) use { fill: url(#sym-gR); stroke: #9f1239; }
+.is-down > .sym--ops .ops__g1, #footStatus[data-i18n="status_issue"] + .sym--ops .ops__g1 { animation: ops-jam1 .8s ease-out 1; }
+.is-down > .sym--ops .ops__g2, #footStatus[data-i18n="status_issue"] + .sym--ops .ops__g2 { animation: ops-jam2 .8s ease-out 1; }
+@keyframes ops-jam1 { 0%, 100% { transform: rotate(0deg); } 14% { transform: rotate(7deg); } 30% { transform: rotate(-5deg); } 46% { transform: rotate(3.5deg); } 62% { transform: rotate(-2deg); } 80% { transform: rotate(.8deg); } }
+@keyframes ops-jam2 { 0%, 100% { transform: rotate(0deg); } 14% { transform: rotate(-10deg); } 30% { transform: rotate(7.14deg); } 46% { transform: rotate(-5deg); } 62% { transform: rotate(2.86deg); } 80% { transform: rotate(-1.14deg); } }
+
+/* ---- Guide: an open book; the pages flap at the spine with a soft bounce and their lines catch the light ---- */
+.bk__sp path { fill: none; stroke: #0b4f8a; stroke-opacity: .38; stroke-width: .8; stroke-linecap: round; }
+.bk__l, .bk__r { transform-origin: 50% 50%; animation: bk-l 2.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+.bk__r { animation-name: bk-r; }
+.bk__sh { opacity: 0; animation: bk-sh 2.2s ease-in-out infinite; }
+@keyframes bk-l { 0%, 78%, 100% { transform: skewY(0deg) scaleX(1); } 24% { transform: skewY(12deg) scaleX(.95); } 45% { transform: skewY(-2.6deg) scaleX(1); } 62% { transform: skewY(.9deg) scaleX(1); } }
+@keyframes bk-r { 0%, 78%, 100% { transform: skewY(0deg) scaleX(1); } 24% { transform: skewY(-12deg) scaleX(.95); } 45% { transform: skewY(2.6deg) scaleX(1); } 62% { transform: skewY(-.9deg) scaleX(1); } }
+@keyframes bk-sh { 0%, 64%, 100% { opacity: 0; } 78% { opacity: .9; } 92% { opacity: 0; } }
+
+/* ---- Prepare: the page fills its bar, an @ pops in, the bell rings (4.4 s) ---- */
+.pp__rg { display: none; opacity: 0; }   /* the bell's ring marks: only at the bigger theatre-title size (.sym--lg) */
+.pp__bar { transform-origin: 29.17% 50%; animation: pp-bar 4.4s cubic-bezier(.4, 0, .2, 1) infinite; }
+.pp__at { transform-origin: 56.25% 50.42%; animation: pp-at 4.4s ease-out infinite; }
+.pp__bell { transform-origin: 79.17% 56.67%; animation: pp-bell 4.4s ease-in-out infinite; }
+.sym--lg .pp__rg { display: block; animation: pp-rg 4.4s ease-out infinite; }
+@keyframes pp-bar { 0%, 8% { transform: scaleX(.01); opacity: 1; } 26% { transform: scaleX(.58); } 32% { transform: scaleX(.62); } 46%, 84% { transform: scaleX(1); opacity: 1; } 93% { transform: scaleX(1); opacity: 0; } 100% { transform: scaleX(.01); opacity: 0; } }
+@keyframes pp-at { 0%, 44% { transform: scale(.01); opacity: 0; } 50% { transform: scale(1.16); opacity: 1; } 55% { transform: scale(.94); } 60%, 84% { transform: scale(1); opacity: 1; } 93% { transform: scale(.7); opacity: 0; } 100% { transform: scale(.01); opacity: 0; } }
+@keyframes pp-bell { 0%, 58%, 82%, 100% { transform: rotate(0deg); } 62% { transform: rotate(17deg); } 66% { transform: rotate(-14deg); } 70% { transform: rotate(10deg); } 74% { transform: rotate(-6deg); } 78% { transform: rotate(3deg); } }
+@keyframes pp-rg { 0%, 58%, 86%, 100% { opacity: 0; } 63%, 80% { opacity: 1; } }
+
+/* ---- placements (the boxes are the deployed ones: every header pill stays 36px tall; the globe's 22px) ---- */
+.status > .sym, .chip-btn > .sym { --sym: 22px; }
+.pill--play > .sym { --sym: 20px; margin-inline-start: 1px; }
+.card__play > .sym { --sym: 18px; margin-right: 3px; }
+.card__head h2 > .sym { --sym: 21px; }
+.modal__ttl { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.modal__sym { --sym: 22px; display: none; }
+#modal:has(#modalBody > .gd) .modal__sym { display: inline-block; }   /* the guide modal (showGuide): scoped to #modal */
+.foot-st { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 6px; }
+.foot-st > .sym { --sym: 15px; }
+
+/* ---- phones and tablets (item 18): every header control stays, compact (dr-styles' phone block does it up to 640px).
+   The labelled row with the symbols needs ~860px in the longest language, so up to 860px Status, Prepare and Guide
+   are boxes carrying their symbol at the globe's size; their words stay the accessible name (visually hidden). ---- */
+@media (max-width: 860px) {
+  .status, .play-chip, .guide-btn { display: inline-flex; position: relative; width: 36px; padding: 0; gap: 0; justify-content: center; }
+  .status > span[data-i18n], .guide-btn > span[data-i18n], .play-chip > span[data-i18n] {
+    display: block; position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {   /* a still, complete pose */
+  .sym::before, i.sym > svg { animation: none !important; }
+  .sym::before { opacity: .7; }
+}
+/* ===== END LAYER 7 ===== */
+
+/* =========================================================================
+   LAYER 8 - the 12-month site's look, ported (round KS1, 1 Dec 2026). The
+   12-month page began as a copy of this one; its design rounds added the rules
+   below (its styles.css layers 8-13). Ported as they are, minus what serves only
+   12-month features (the service queue pill, pass-rate strip, private-details
+   eye, History filter / export, Remember key, the SheerID link field, claim
+   links, order-id copy, the 4-step pipeline). Every endless motion is
+   transform / opacity on a small element (compositor), paused off-screen and
+   under dialogs, a still pose under reduced motion.
+   ========================================================================= */
+
+/* ---- header: the status box's wrapper (the 12-month site hangs its queue pill here; keysite has none) ---- */
+.hq { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+
+/* ---- Live tasks header: the page's own open orders (queued / processing), each with its animated symbol ---- */
+.live .card__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 10px; row-gap: 9px; margin-bottom: 12px; }
+.live .card__head > .live__counts, .live .live__counts { grid-column: 1 / -1; }
+.live__side { display: contents; }   /* the counts take their own row under the subtitle */
+.live__counts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: -2px 0 0; font-size: 11.5px; color: var(--fg-3); white-space: nowrap; }
+.live__counts > span { display: inline-flex; align-items: center; gap: 5px; }
+.live__counts b { color: var(--fg); font-weight: 600; }
+.live__counts > span > .sym { --sym: 14px; }   /* Queue / Processing symbols: below */
+/* the card head wraps where it is narrow: the account keeps its room, the state badge moves under it */
+.task__head { flex-wrap: wrap; row-gap: 6px; }
+.task__who { flex: 1 1 150px; }
+
+/* ---- order cards: the Queue (hourglass) / Processing (loading circle) symbols in keysite's own rows ---- */
+.note-row > .sym { --sym: 15px; margin-top: 1px; }   /* queued / checking / running: in place of the old clock / spinner */
+.note-row .sym svg { margin: 0; }                    /* the row's icon nudge is for plain icons, not a symbol's parts */
+/* the running row: the Processing symbol before "2/11 Step" (the step text keeps its "…"; the symbol's halo stays
+   outside the text's clip) */
+.prog__now { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.prog__now > .sym { --sym: 14px; margin-inline-start: 1px; }
+
+/* ---- History toolbar on touch: 44 px boxes ---- */
+@media (pointer: coarse) { .toolbar .input--sm, .size-pick select { height: 44px; } }
+
+/* ---- the confetti canvas covers the screen (app.js draws it at the real DPR over its own box) ---- */
+#confetti { width: 100%; height: 100%; }
+
+/* ---- the animated symbols (and the globe) rest while off-screen (fx.js marks them .is-off) ---- */
+.sym.is-off::before, .sym.is-off > svg, .globe.is-off::before, .globe.is-off .g-mer { animation-play-state: paused; }
+
+/* ---- the aurora halo behind the console: off (12-month layer 9) ---- */
+.halo { display: none !important; }
+
+/* ---- header: one quiet dock for the controls ---- */
+.top__right {
+  padding: 3px; gap: 2px; border-radius: 15px;
+  border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 18px 36px -28px rgba(0, 0, 0, .9);
+}
+:root[data-theme="light"] .top__right { box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 28px -24px rgba(15, 23, 42, .3); }
+.top__right .status, .top__right .chip-btn, .top__right .tt-f, .top__right .tt-b { border-color: transparent; background-color: transparent; }
+.hq::after { content: ""; flex: none; width: 1px; height: 20px; background: var(--line-2); }   /* status | controls */
+@media (max-width: 860px) and (min-width: 641px) { .hq::after { margin-inline-start: 4px; } }
+@media (max-width: 640px) { .hq::after { display: none; } }
+.lang.open .lang-btn { background-color: var(--panel-2); color: var(--fg); }
+@media (hover: hover) {
+  .top__right .chip-btn:hover { transform: none; border-color: transparent; background-color: var(--panel-2); }
+  .top__right .tt:hover .tt-f, .top__right .tt:hover .tt-b { border-color: transparent; background-color: var(--panel-2); }
+}
+@media (pointer: coarse) and (max-width: 319px) { .top__right { padding: 2px; gap: 1px; } }
+
+/* ---- the headline: a little bigger where there is room (Russian keeps its own size rule above) ---- */
+@media (min-width: 1100px) and (min-height: 820px) {
+  .intro h1 { font-size: clamp(42px, 3.3vw, 48px); }
+}
+
+/* ---- three perk tiles: under the console on wide screens, last on phones ---- */
+.s7 { animation-delay: .84s; }
+.perks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-width: 0; }
+@media (min-width: 1061px) {   /* the left column, right under the console; the side cards span both rows */
+  .shell { grid-template-rows: auto 1fr; }
+  .side { grid-column: 2; grid-row: 1 / span 2; }
+  .perks { grid-column: 1; grid-row: 2; }
+}
+/* each tile is a button (1 the video guide, 2 Bulk, 3 History): the same box as the side cards + a quiet arrow at the end
+   of the title line. Hover / focus change colours and a transform only - nothing moves the layout. */
+.perk {
+  position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; margin: 0; padding: 14px;
+  border-radius: 18px; border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 30px 60px -44px rgba(0, 0, 0, .9);
+  -webkit-appearance: none; appearance: none; text-align: start; cursor: pointer;
+  transition: border-color .2s var(--ease);
+}
+:root[data-theme="light"] .perk { box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 24px 48px -34px rgba(15, 23, 42, .25); }
+.perk__tx { display: block; margin: 0; min-width: 0; }
+.perk b { display: block; padding-inline-end: 18px; font-size: 13.5px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: var(--fg); }
+.perk__tx > span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--fg-3); }
+.rtl-text .perk b, :lang(zh) .perk b { letter-spacing: 0; }
+.perk__ic {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 12px; border: 1px solid var(--line-2); background: var(--panel-2);
+}
+.perk__ic > .sym { --sym: 24px; }
+.perk__go {   /* centred on the title line (13.5px x 1.3), whole pixels */
+  position: absolute; top: 16px; right: 14px; width: 14px; height: 14px; pointer-events: none;
+  color: var(--fg-3); transition: transform .35s var(--spring), color .2s var(--ease);
+}
+.perk:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.perk:focus-visible .perk__go { color: var(--fg-2); transform: translateX(3px); }
+@media (hover: hover) {
+  .perk:hover { border-color: var(--line-3); }
+  .perk:hover .perk__go { color: var(--fg-2); transform: translateX(3px); }
+}
+@media (max-width: 640px) {
+  .perks { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .perk { padding: 12px; }
+  .perk__go { top: 14px; right: 12px; }
+}
+@media (forced-colors: active) { .top__right, .perk { border: 1px solid CanvasText; } .hq::after { display: none; } }
+
+/* the perk symbols: Clock (the hand sweeps, the crown clicks), Stack (three cards fan out, a spark pops), Devices
+   (a laptop hands a mint dot to a phone, which ticks). Base styles = the still pose. */
+.sym--clk { --sym-glow: rgba(125, 211, 252, .45); }
+.ck__h { transform-origin: 50% 56.67%; animation: ck-h 3.2s linear infinite; }
+.ck__cr { animation: ck-cr 3.2s ease-out infinite; }
+@keyframes ck-h { to { transform: rotate(360deg); } }
+@keyframes ck-cr { 0%, 10%, 100% { transform: translateY(0); } 4% { transform: translateY(3.5%); } }
+.sym--stk { --sym-glow: rgba(255, 143, 199, .4); --sym-gw: #f0a0d0; }
+.st__c1, .st__c2, .st__c3 { transform-origin: 50% 62%; animation: st-c1 3.6s cubic-bezier(.45, 0, .25, 1) infinite; }
+.st__c2 { animation-name: st-c2; }
+.st__c3 { animation-name: st-c3; }
+@keyframes st-c1 { 0%, 12%, 88%, 100% { transform: none; } 38%, 62% { transform: translate(-5%, -5%) rotate(-8deg); } }
+@keyframes st-c2 { 0%, 12%, 88%, 100% { transform: none; } 38%, 62% { transform: translate(-1.5%, -2%) rotate(-3deg); } }
+@keyframes st-c3 { 0%, 12%, 88%, 100% { transform: none; } 38%, 62% { transform: translate(4%, 3%) rotate(4deg); } }
+.st__sp { transform-origin: 84.2% 18.7%; opacity: 0; animation: st-sp 3.6s ease-out infinite; }
+@keyframes st-sp {
+  0%, 34%, 100% { opacity: 0; transform: scale(.2) rotate(0deg); }
+  46% { opacity: 1; transform: scale(1.2) rotate(40deg); }
+  56% { opacity: 1; transform: scale(1) rotate(55deg); }
+  72% { opacity: 0; transform: scale(.4) rotate(90deg); }
+}
+.sym--dev { --sym-glow: rgba(94, 242, 192, .38); }
+.dv__dot { transform-origin: 38.3% 38.75%; opacity: 0; animation: dv-dot 3s cubic-bezier(.45, 0, .3, 1) infinite; }
+@keyframes dv-dot {
+  0%, 6% { opacity: 0; transform: translate(0, 0) scale(.4); }
+  16% { opacity: 1; transform: translate(0, 0) scale(1); }
+  50% { opacity: 1; transform: translate(40.4%, 21.7%) scale(1); }
+  58%, 100% { opacity: 0; transform: translate(40.4%, 21.7%) scale(.3); }
+}
+.dv__ck { transform-origin: 79.4% 59%; animation: dv-ck 3s ease-out infinite; }
+@keyframes dv-ck {
+  0%, 52% { opacity: 0; transform: scale(.3); }
+  60% { opacity: 1; transform: scale(1.25); }
+  66%, 88% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(.8); }
+}
+
+/* ---- every device (12-month layer 10): only what its device matrix found cut, unreachable or under a notch ---- */
+/* the requirement card's two buttons: when even a row of their own is too narrow (280-320 px) the second wraps under
+   the first instead of running off the screen (the row still drops under the title first) */
+.card__acts { flex-wrap: wrap; }
+/* below the 320 px floor (foldables' cover screens, 280 px) words wrap instead of being cut */
+@media (max-width: 319px) {
+  .balance__nums { flex-wrap: wrap; row-gap: 2px; }
+  .task .btn { height: auto; min-height: 44px; padding-block: 8px; line-height: 1.25; text-align: center; }
+  .task .btn, .task .btn > span { white-space: normal; }
+  .others__head { flex-wrap: wrap; row-gap: 6px; }
+}
+/* Windows 125 % / 150 % scaling (and page zoom at those levels): the breathing halo under each symbol forced the still
+   art above it into a layer drawn between device pixels - soft. At these resolutions only the halos rest at their mid
+   glow (the reduced-motion pose) and the art keeps moving. DPR 1, 2, 3 and 200 % zoom are untouched. */
+@media (min-resolution: 1.1dppx) and (max-resolution: 1.9dppx) {
+  .sym::before, .globe::before { animation: none; opacity: .7; }
+}
+/* landscape phones with a notch (viewport-fit=cover): the toasts stay clear of it */
+@media (min-width: 641px) { .toasts { inset-inline-end: calc(20px + env(safe-area-inset-right)); } }
+/* iOS: the modal's height from the visible viewport (Safari's toolbar can cover part of 100vh) */
+@supports (height: 100dvh) { .modal { max-height: min(86dvh, 760px); } }
+/* touch: hit areas of 44 px+ (46 nominal: sub-pixel rounding) for the small controls - invisible, never over a
+   neighbouring field */
+@media (pointer: coarse) {
+  .modal__x { position: relative; }
+  .modal__x::after { content: ""; position: absolute; inset: -7px; }
+  .watch-chip::after { inset: -7px -3px; }
+  /* the pills' row is a stacking context (its entrance animation fills): lift the row so the pill's hit area may reach
+     over the headline's top edge */
+  .intro__pills { position: relative; z-index: 1; }
+  .pill--play::after { inset: -10px -2px -14px; }
+  #verifyBtn { z-index: 1; }
+}
+
+/* ---- the Queue and Processing symbols (12-month layer 12; owner's hourglass.mp4 / Loading Circle.mp4). Same rules
+   as layer 7: vector parts in the sprite, every moving part its own box moved by transform / opacity only, the base
+   styles are the still pose that reduced motion shows. Markup (keysite12_work/SYMBOLS_R3.md):
+     Queue:      i.sym.sym--hg > span.hg__rot > [svg.sym__gw, glass, .hg__st, .hg__bot, .hg__top, caps+shine]
+     Processing: i.sym.sym--lc > svg.sym__gw + svg.lc__s.lc__s0 ... .lc__s7 (each spoke rotated 45 deg by its <use>) ---- */
+.sym--hg { --sym-glow: rgba(255, 150, 100, .42); --sym-gw: #fdba74; }
+.hg__rot { position: absolute; inset: 0; transform-origin: 50% 50%; animation: hg-flip 4s linear infinite; }
+.hg__rot > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hg__top { transform-origin: 50% 45%; transform: scale(.7, .5); animation: hg-top 4s linear infinite; }  /* still pose: half */
+.hg__bot { transform-origin: 50% 78.75%; transform: scale(.75, .55); animation: hg-bot 4s linear infinite; }
+.hg__st { transform-origin: 50% 46.67%; animation: hg-st 4s linear infinite; }
+@keyframes hg-flip { 0%, 72% { transform: rotate(0deg); animation-timing-function: cubic-bezier(.62, 0, .3, 1); } 96%, 100% { transform: rotate(180deg); } }
+@keyframes hg-top {   /* the surface sinks toward the neck and narrows with the bulb, so the sand never leaves the glass */
+  0% { transform: scale(1, 1); opacity: 1; } 35% { transform: scale(.78, .58); } 60% { transform: scale(.45, .22); }
+  68% { transform: scale(.25, .06); opacity: 1; } 70%, 100% { transform: scale(.2, .02); opacity: 0; } }
+@keyframes hg-bot { 0% { transform: scale(.5, .03); opacity: 0; } 3% { opacity: 1; } 70%, 100% { transform: scale(1, 1); opacity: 1; } }
+@keyframes hg-st { 0%, 2% { transform: scaleY(0); opacity: 0; } 6%, 64% { transform: scaleY(1); opacity: 1; } 70%, 100% { transform: scaleY(1); opacity: 0; } }
+.sym--lc { --sym-glow: rgba(96, 150, 255, .4); }
+.sym--lc .sym__gw use { fill: none; stroke: #7ab0ff; }
+.lc__s { opacity: .32; animation: lc-spoke .96s linear infinite; }
+.lc__s0 { opacity: 1; animation-delay: -.96s; } .lc__s1 { animation-delay: -.84s; } .lc__s2 { animation-delay: -.72s; }
+.lc__s3 { animation-delay: -.6s; } .lc__s4 { opacity: .45; animation-delay: -.48s; } .lc__s5 { opacity: .55; animation-delay: -.36s; }
+.lc__s6 { opacity: .7; animation-delay: -.24s; } .lc__s7 { opacity: .85; animation-delay: -.12s; }
+@keyframes lc-spoke { 0% { opacity: 1; } 100% { opacity: .2; } }
+.sym.is-off .hg__rot, .sym.is-off .hg__rot > svg { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .hg__rot, .hg__rot > svg { animation: none !important; } }
+
+/* ---- the symbols in place (12-month layer 13): a count of 0 rests (app.js symRest) - the still pose of the
+   reduced-motion pose, a little dimmer, nothing animated - no layer, no frame cost ---- */
+.sym.is-rest { opacity: .7; }
+.sym.is-rest::before, .sym.is-rest > svg, .sym.is-rest .hg__rot, .sym.is-rest .hg__rot > svg { animation: none; }
+.sym.is-rest::before { opacity: .7; }
+/* a toast's line with symbols: "[hourglass] Queue 3 · [spinner] Processing 12" - a symbol never parts from its words */
+.toast__q .tq { white-space: nowrap; }
+.toast__q .sym { --sym: 13px; margin: 0 2px; vertical-align: -2px; }
+/* ===== END LAYER 8 ===== */
+
+/* =========================================================================
+   LAYER 9 (P, KS1b, owner 1 Dec) - the header queue pill, as on the 12-month
+   site but the Queue only: "Operational  [hourglass] Queue N | controls"
+   (index.html #queuePill, app.js renderQueue / explainQueue). The rules are the
+   12-month ones (its layers 8, 9, 10, 11) for one part. waiting null: no pill
+   (hidden), the header exactly as without it. When it comes, goes or grows a
+   digit, app.js glides the status box to its new place (transform only) and the
+   pill fades in (opacity only): nothing jumps. A press on the status box or the
+   number explains it (cursor). Motion: transform / opacity only (the symbol:
+   layers 12 + 13 - still at 0, paused off-screen, a still pose for reduced motion).
+   ========================================================================= */
+.qpill {
+  display: inline-flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+  font: 500 12.5px var(--font); color: var(--fg-2); white-space: nowrap;
+  animation: qp-in .32s var(--ease) both;
+}
+@keyframes qp-in { from { opacity: 0; } }
+.qpill__p { display: inline-flex; align-items: center; gap: 6px; }
+.qpill b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.qpill__p > .sym { --sym: 16px; }
+/* KS2: the second part, Processing (status.queue.processing; none while it is null) - the 12-month pill's divider */
+.qpill__p[hidden] { display: none; }
+.qpill__p + .qpill__p { position: relative; padding-inline-start: 10px; }
+.qpill__p + .qpill__p::before { content: ""; position: absolute; inset-inline-start: 0; top: 50%; width: 1px; height: 14px; margin-top: -7px; background: var(--line-2); }
+.hq.has-q > .status, .hq.has-q > .qpill { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .qpill { animation: none; } }
+@media (pointer: coarse) { .qpill { height: 44px; } }
+@media (min-width: 641px) { .top__right .qpill { border-color: transparent; background-color: transparent; box-shadow: none; } }
+/* tablets (the header's words already give way to the symbols): the status box and the queue join into one capsule */
+@media (max-width: 860px) and (min-width: 641px) {
+  .hq { gap: 0; }
+  .hq.has-q > .status { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; width: 40px; padding-left: 4px; }
+  .hq.has-q > .qpill { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 11px 0 9px; gap: 8px; }
+  .qpill__p { gap: 5px; }
+  .qpill__p + .qpill__p { padding-inline-start: 8px; }
+  .qpill b { font: 600 12px var(--mono); }
+}
+/* 641-1023 px: the queue pill keeps its symbols + numbers and its words become the accessible name (the header row then
+   fits on one line in all six languages) */
+@media (min-width: 641px) and (max-width: 1023px) {
+  .qpill__w { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* H: the numbers are exact now (no "999+"): Russian, the longest header, at 861-880 px with a 5-digit line beside a
+   3-digit Processing ran 4 px past the screen - the (transparent) pill's side space gives those 8 px there only */
+@media (min-width: 861px) and (max-width: 880px) { :lang(ru) .top__right .qpill { padding-inline: 8px; } }
+/* phones: the header row has no width to spare, so the number hangs as a small label under the status box
+   (no width taken; its word stays the accessible name; a tap on the status box says it in full) */
+@media (max-width: 640px) {
+  .qpill {
+    position: absolute; left: 50%; bottom: -8px; z-index: 2; transform: translateX(-50%); height: 17px; padding: 0 6px; gap: 5px;
+    border-radius: 99px; border-color: var(--line-2); background: var(--panel-2); pointer-events: none;
+    box-shadow: 0 4px 10px -4px rgba(0, 0, 0, .6);
+  }
+  .qpill__w { display: none; }
+  .qpill__p > .sym { --sym: 10px; }
+  .qpill__p { gap: 3px; }
+  .qpill__p + .qpill__p { padding-inline-start: 5px; }
+  .qpill__p + .qpill__p::before { height: 9px; margin-top: -4.5px; }
+  .qpill b { font: 600 10px/1 var(--mono); }
+  .qpill__p:first-child b { color: var(--amber); }
+}
+/* KS2: on the narrowest phones "999+ | 456" centred under the status box would reach the brand mark: it starts at the
+   status box's left edge instead (it hangs to the right, over nothing that takes taps) */
+@media (max-width: 340px) { .qpill { left: 0; transform: none; } }
+:root[data-theme="light"] .qpill { box-shadow: none; }
+/* the status box takes taps: no Android blue tap square, no text selection; a small press on phones */
+.hq, .hq * { -webkit-tap-highlight-color: transparent; }
+.hq { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (max-width: 640px) {
+  .hq.has-q > .status { transition: transform .2s var(--spring); }
+  .hq.has-q:active > .status { transform: scale(.93); }
+}
+@media (prefers-reduced-motion: reduce) { .hq.has-q > .status { transition: none; } .hq.has-q:active > .status { transform: none; } }
+/* the explanation toast: the number's sentence with its symbol (the words wrap; the symbol stays with them) */
+.toast__q .tqx { white-space: normal; }
+@media (forced-colors: active) { .qpill { border: 1px solid CanvasText; } }
+/* ===== END LAYER 9 (P, KS1b) ===== */
+
+/* =========================================================================
+   LAYER 10 (P, KS2, 2 Dec) - the 2FA field's backup-code switch (index.html
+   #faSwitch, app.js setFaMode). Owner: an account can also be sent with two
+   of its 8-digit Google backup codes. Wide screens: the switch sits in the
+   field's label row before "Watch how" (.fa-tools), the 2FA tip line keeps its
+   whole width; phones: app.js puts it at the end of the tip's reserved line
+   (floated: the tip's words flow beside and under it). Either way the form gains
+   no row and Submit stays on a phone's first screen. On: the key box gives way
+   to two code boxes in the same row (same height). Tokens and the page's own
+   gradient only; motion: transform on the knob.
+   ========================================================================= */
+.fa-tools { position: absolute; right: 0; top: -3px; display: flex; align-items: center; gap: 16px; }
+/* "Watch how" (key mode) and "Get backup codes" (codes mode) share one grid cell: the slot keeps the wider one's width
+   in both modes, so neither the switch beside it nor anything else moves when the mode changes; the face not in use is
+   visibility:hidden (no clicks, no tab stop, not read out). Right-aligned like the old corner button. */
+.fa-alt { display: grid; justify-items: end; align-items: center; }
+.fa-alt > .watch-btn { grid-area: 1 / 1; position: relative; right: auto; top: auto; }   /* (it was the field's top-right corner; the row is now) */
+.fa-alt > .is-off { visibility: hidden; }
+a.watch-btn { text-decoration: none; }
+#faGetCodes > svg { width: 10px; height: 10px; }
+@media (min-width: 641px) { #faField > label { padding-right: 372px; } #faField.is-codes > label { padding-right: 160px; } }   /* keep clear of Get backup codes without needless label truncation */
+/* codes mode: the label keeps the key mode's height (app.js sets its min-height), so a longer "Backup codes · two
+   8-digit codes" never pushes the form down: its light hint stays on one line (ellipsis); on phones it is left out -
+   the boxes' own 12345678 say it. Key mode: exactly as before. */
+#faField.is-codes > label > span { flex: none; }
+#faField.is-codes > label > em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { #faField.is-codes > label > em { display: none; } }
+.fa-foot { display: flow-root; padding-top: 5px; }
+.fa-foot > .tip { margin-top: 0; }
+.fa-sw {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 0;
+  border: 0; background: none; color: var(--fg-2); font: 500 12px/18px var(--font); white-space: nowrap; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; transition: color .2s;
+}
+.fa-sw::after { content: ""; position: absolute; inset: -12px -6px; }   /* a ~42 px tall touch target in an 18 px line */
+.fa-sw > span { min-width: 0; }
+.fa-sw__t {
+  position: relative; flex: none; width: 26px; height: 15px; border-radius: 99px;
+  border: 1px solid var(--line-3); background: var(--panel-2); transition: background-color .2s, border-color .2s;
+}
+.fa-sw__t::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--fg-3); transition: transform .25s var(--spring), background-color .2s;
+}
+.fa-sw[aria-checked="true"] { color: var(--fg); }
+.fa-sw[aria-checked="true"] .fa-sw__t { border-color: transparent; background: var(--grad); }
+.fa-sw[aria-checked="true"] .fa-sw__t::before { transform: translateX(11px); background: #fff; }
+.fa-sw:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
+@media (hover: hover) { .fa-sw:hover { color: var(--fg); } .fa-sw:hover .fa-sw__t { border-color: var(--fg-3); } }
+.fa-foot > .fa-sw { float: right; margin: 0 0 0 10px; }
+.fa-foot.is-tight > .fa-sw > span { display: none; }   /* a long tip beside it: the track only (app.js; its name stays: aria-label) */
+.fa-foot.is-tight > .fa-sw { margin-inline-start: 4px; }
+@media (max-width: 640px) { .fa-sw { font-size: 11.5px; line-height: 17.25px; gap: 6px; } }
+@media (prefers-reduced-motion: reduce) { .fa-sw__t, .fa-sw__t::before { transition: none; } }
+.rtl-text .fa-sw > span { unicode-bidi: plaintext; }
+/* the two code boxes: one row, the key box's height */
+.codes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.codes[hidden] { display: none; }
+.codes .input { letter-spacing: .08em; }
+.codes .input::placeholder { letter-spacing: .08em; }
+@media (forced-colors: active) { .fa-sw__t { border: 1px solid CanvasText; } .fa-sw[aria-checked="true"] .fa-sw__t { background: Highlight; } }
+/* ===== END LAYER 10 (P, KS2) ===== */

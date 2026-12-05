@@ -1,0 +1,131 @@
+/* =========================================================================
+   Motion layer — small and cheap by design (see the performance contract at
+   the top of styles.css). Everything here moves by transform/opacity only.
+   ========================================================================= */
+(function () {
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+
+  /* 0. (Removed in round KS1, as on the 12-month site.) The aurora halo is switched off (styles.css LAYER 9: .halo
+        display none), so its gate is gone too: it created a WebGL context 600 ms after load to look for a real GPU - the
+        first context of a browser session took 107 ms of main thread on a laptop GPU (a long task after load) - and then
+        ran a 75-frame probe, all for a layer that never shows. Bringing the halo back means bringing that gate back with
+        it (keysite_work/backup_pre_port_2026-12-01/static/fx.js has it). */
+
+  /* 1. A light that follows the cursor around the console's rim. The glow sits
+        BEHIND the opaque console inside a 1px-padded frame, so only the rim
+        shows it; moving it is a compositor transform, never a repaint. */
+  var frame = document.getElementById('frame');
+  var glow = frame && frame.querySelector('.frame__glow');
+  if (frame && glow && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    var x = 0, y = 0, raf = 0, rect = null;
+    var apply = function () { raf = 0; glow.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)'; };
+    var measure = function () { rect = frame.getBoundingClientRect(); };
+    frame.addEventListener('pointerenter', function () { measure(); frame.classList.add('lit'); });
+    frame.addEventListener('pointermove', function (e) {
+      if (!rect) measure();
+      x = e.clientX - rect.left; y = e.clientY - rect.top;
+      if (!raf) raf = requestAnimationFrame(apply);
+    }, { passive: true });
+    frame.addEventListener('pointerleave', function () { frame.classList.remove('lit'); });
+    window.addEventListener('scroll', function () { rect = null; }, { passive: true });
+    window.addEventListener('resize', function () { rect = null; });
+  }
+
+  /* 1b. Magnetic primary button: leans up to 6px (whole pixels) toward a nearby cursor. The pointer position is only stored on
+         each move; the button is measured at most once per frame, inside that frame's rAF (a 120 Hz mouse used to
+         force a layout read per event), and not at all while a modal covers the page (html.modal-open from app.js,
+         html.gp-lock from guide.js): there is nothing to lean toward then. */
+  var cta = document.getElementById('submitBtn');
+  if (cta && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    var mraf = 0, mx = 0, my = 0, px = 0, py = 0;
+    var root = document.documentElement.classList;
+    var lean = function () {
+      mraf = 0;
+      if (root.contains('modal-open') || root.contains('gp-lock') || !cta.offsetParent) return;
+      var r = cta.getBoundingClientRect();
+      var dx = px - (r.left - mx + r.width / 2), dy = py - (r.top - my + r.height / 2);   // from the resting centre
+      var near = Math.abs(dx) < r.width / 2 + 60 && Math.abs(dy) < r.height / 2 + 50;
+      // whole pixels: text on a layer left at a fractional offset renders soft (the .25s transform transition of .btn
+      // still glides between the steps, so the lean feels the same)
+      var nx = near ? Math.round(Math.max(-6, Math.min(6, dx * 0.08))) : 0;
+      var ny = near ? Math.round(Math.max(-4, Math.min(4, dy * 0.12))) : 0;
+      if (nx === mx && ny === my) return;
+      mx = nx; my = ny;
+      cta.style.setProperty('--mx', mx + 'px'); cta.style.setProperty('--my', my + 'px');
+    };
+    document.addEventListener('pointermove', function (e) {
+      px = e.clientX; py = e.clientY;
+      if (!mraf && !root.contains('modal-open') && !root.contains('gp-lock')) mraf = requestAnimationFrame(lean);
+    }, { passive: true });
+  }
+
+  /* 2. Click ripple on every button, from the exact press point. */
+  document.addEventListener('pointerdown', function (e) {
+    var b = e.target.closest && e.target.closest('.btn, .chip-btn');
+    if (!b || b.disabled || e.button > 0) return;
+    var r = b.getBoundingClientRect();
+    var s = document.createElement('span');
+    s.className = 'ripple';
+    s.style.left = (e.clientX - r.left) + 'px';
+    s.style.top = (e.clientY - r.top) + 'px';
+    s.style.setProperty('--rs', (Math.hypot(r.width, r.height) / 8).toFixed(1));
+    b.appendChild(s);
+    var kill = function () { if (s.parentNode) s.parentNode.removeChild(s); };
+    s.addEventListener('animationend', kill);
+    setTimeout(kill, 900);
+  }, { passive: true });
+
+  /* 2b. The animated symbols (and the globe) rest while they are off-screen: .is-off pauses their parts
+         (styles.css). A hidden tab already pauses them; IntersectionObserver costs nothing per frame. */
+  if ('IntersectionObserver' in window) {
+    /* A dialog's pause and resume (app.js bgPause, tools.js, guide.js: Web Animations API pause() / play()) take an
+       animation's play state over from the stylesheet for good - in every engine - so .is-off alone no longer stopped
+       one that a dialog had held (it kept turning off-screen after the first dialog). The observer therefore also tells
+       the animations themselves: paused off-screen, played back in view - but not under a dialog, whose own resume
+       plays what it held; once a dialog has closed and resumed, every watched symbol is set as the observer last saw it. */
+    var covered = function () { var c = document.documentElement.classList; return !!document.querySelector('dialog[open]') || c.contains('modal-open') || c.contains('gp-lock'); };
+    var sync = function (el, off) {
+      if (!el.getAnimations || (!off && covered())) return;
+      el.getAnimations({ subtree: true }).forEach(function (a) {
+        try { if (off) { if (a.playState === 'running') a.pause(); } else if (a.playState === 'paused') a.play(); } catch (x) { /* ignore */ }
+      });
+    };
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { var off = !e.isIntersecting; e.target.classList.toggle('is-off', off); sync(e.target, off); });
+    }, { rootMargin: '40px' });
+    /* keysite: the order cards build their Queue / Processing symbols again whenever an order changes, so a symbol that
+       left the page is let go of (unobserved) on the next watch - the observer never holds cards that are gone */
+    var held = [];
+    var one = function (el) {
+      if (el._io) return;
+      el._io = 1; io.observe(el); held.push(el);
+      if (held.length > 40) held = held.filter(function (h) { if (h.isConnected) return true; io.unobserve(h); return false; });
+    };
+    var watch = function () { document.querySelectorAll('.sym, .globe').forEach(one); };
+    watch();
+    // the guide window's title symbol is cloned from #symTpl later: pick it up when a dialog opens
+    document.addEventListener('click', function () { setTimeout(watch, 600); }, { passive: true });
+    // symbols a script builds at any time (the cards' and Bulk's: app.js symMake), watched from the start
+    window.symWatch = function (el) { if (el && el.nodeType === 1) one(el); };
+    // a dialog closed ('close' does not bubble: caught on its way down): after the page's resume (a frame + a task)
+    var resync = function (n) {
+      if (document.querySelector('dialog[open]')) return;                   // another one: its own close comes here
+      if (covered()) { if (n < 8) setTimeout(function () { resync(n + 1); }, 150); return; }
+      document.querySelectorAll('.sym, .globe').forEach(function (el) { if (el._io) sync(el, el.classList.contains('is-off')); });
+    };
+    document.addEventListener('close', function () { setTimeout(function () { resync(0); }, 200); }, true);
+  }
+
+  /* 3. Optional licensed globe: set data-globe="globe.webm" on #langBtn (a
+        transparent, licensed clip in static/) and it replaces the vector globe.
+        Opt-in by attribute, so no request is made when there is no file. */
+  var lb = document.getElementById('langBtn');
+  var src = lb && lb.getAttribute('data-globe');
+  if (src && /^[\w.-]+\.(webm|mp4)$/.test(src)) {
+    var v = document.createElement('video');
+    v.src = src; v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+    v.setAttribute('aria-hidden', 'true');
+    lb.querySelector('.globe').appendChild(v); lb.classList.add('has-media');
+  }
+})();

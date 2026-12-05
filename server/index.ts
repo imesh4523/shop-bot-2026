@@ -130,10 +130,12 @@ async function startServer() {
     const { storage } = await import("./storage");
     await storage.initializeAdmin();
 
-    // Start AWS Background Sync
-    console.log("[SERVER] Starting AWS sync...");
-    const { startAwsBackgroundSync } = await import("./aws-service");
-    startAwsBackgroundSync();
+    if (process.env.DISABLE_BACKGROUND_JOBS !== "true") {
+      // Start AWS Background Sync
+      console.log("[SERVER] Starting AWS sync...");
+      const { startAwsBackgroundSync } = await import("./aws-service");
+      startAwsBackgroundSync();
+    }
 
     // Init VAPID Push Notifications
     console.log("[SERVER] Initializing push notifications...");

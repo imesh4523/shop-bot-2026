@@ -1,0 +1,175 @@
+{
+ "v": 1,
+ "steps": [
+  {
+   "n": 1,
+   "dur": 49.2,
+   "url": "https://myaccount.google.com/two-step-verification/authenticator",
+   "key": 17.33,
+   "poster": "step1.jpg",
+   "src": {
+    "1080": "step1.1080.mp4"
+   },
+   "vtt": {
+    "en": "step1.en.vtt"
+   },
+   "cues": [
+    {
+     "s": 0.15,
+     "e": 5.96,
+     "en": "Open your Google Account from the profile picture."
+    },
+    {
+     "s": 5.96,
+     "e": 8.49,
+     "en": "Go to Security and sign-in."
+    },
+    {
+     "s": 8.49,
+     "e": 13.2,
+     "en": "Open 2-Step Verification."
+    },
+    {
+     "s": 13.2,
+     "e": 17.33,
+     "en": "Scroll down and choose Authenticator."
+    },
+    {
+     "s": 17.33,
+     "e": 22.23,
+     "en": "Press “Set up authenticator”, then “Can’t scan it?”."
+    },
+    {
+     "s": 22.23,
+     "e": 27.58,
+     "en": "Copy the 32-character key."
+    },
+    {
+     "s": 27.58,
+     "e": 35.81,
+     "en": "Paste it into the 2FA key field on our site: the 6-digit code Google asks for appears below it."
+    },
+    {
+     "s": 35.81,
+     "e": 45.73,
+     "en": "Back in Google, press Next, type that code and press Verify."
+    },
+    {
+     "s": 45.73,
+     "e": 49.23,
+     "en": "Done: the authenticator app is set up."
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "dur": 15.867,
+   "url": "https://myaccount.google.com/signinoptions/twosv",
+   "key": 0,
+   "poster": "step2.jpg",
+   "src": {
+    "1080": "step2.1080.mp4"
+   },
+   "vtt": {
+    "en": "step2.en.vtt"
+   },
+   "cues": [
+    {
+     "s": 0.15,
+     "e": 3.35,
+     "en": "Press “Turn on”."
+    },
+    {
+     "s": 3.35,
+     "e": 6.89,
+     "en": "Scroll down and press “Turn on 2-Step Verification”."
+    },
+    {
+     "s": 6.89,
+     "e": 11.57,
+     "en": "Press “Skip” — no phone number is needed."
+    },
+    {
+     "s": 11.57,
+     "e": 15.87,
+     "en": "2-Step Verification is on now. Press “Done”."
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "dur": 33.667,
+   "url": "https://payments.google.com/gp/w/u/0/home/settings",
+   "key": 0,
+   "poster": "step3.jpg",
+   "src": {
+    "1080": "step3.1080.mp4"
+   },
+   "vtt": {
+    "en": "step3.en.vtt"
+   },
+   "cues": [
+    {
+     "s": 0.25,
+     "e": 7.85,
+     "en": "In the address bar, go to payments.google.com/gp/w/u/0/home/settings"
+    },
+    {
+     "s": 7.85,
+     "e": 13.65,
+     "en": "Scroll down and press “Close payments profile”."
+    },
+    {
+     "s": 13.65,
+     "e": 22.16,
+     "en": "Enter your Google password in the new window and press Next."
+    },
+    {
+     "s": 22.16,
+     "e": 30.55,
+     "en": "Choose a reason, then press “Close payments profile”."
+    },
+    {
+     "s": 30.55,
+     "e": 33.67,
+     "en": "Done: your payments profile is closed."
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "dur": 15.8,
+   "url": "https://myaccount.google.com/family/details",
+   "key": 0,
+   "poster": "step4.jpg",
+   "src": {
+    "1080": "step4.1080.mp4"
+   },
+   "vtt": {
+    "en": "step4.en.vtt"
+   },
+   "cues": [
+    {
+     "s": 0.15,
+     "e": 5.23,
+     "en": "Open myaccount.google.com/family/details in the address bar."
+    },
+    {
+     "s": 5.23,
+     "e": 8.5,
+     "en": "See “Get started”? You’re not in a family group — nothing to do."
+    },
+    {
+     "s": 8.5,
+     "e": 14.04,
+     "en": "In a family group? Press “Leave family group” and confirm."
+    },
+    {
+     "s": 14.04,
+     "e": 15.8,
+     "en": "Now it shows “Get started”: you’re no longer in a family group."
+    }
+   ]
+  }
+ ]
+}

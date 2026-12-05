@@ -1,0 +1,38 @@
+WEBVTT
+
+1
+00:00:00.150 --> 00:00:05.960
+Open your Google Account from the profile picture.
+
+2
+00:00:05.960 --> 00:00:08.490
+Go to Security and sign-in.
+
+3
+00:00:08.490 --> 00:00:13.200
+Open 2-Step Verification.
+
+4
+00:00:13.200 --> 00:00:17.330
+Scroll down and choose Authenticator.
+
+5
+00:00:17.330 --> 00:00:22.230
+Press “Set up authenticator”, then “Can’t scan it?”.
+
+6
+00:00:22.230 --> 00:00:27.580
+Copy the 32-character key.
+
+7
+00:00:27.580 --> 00:00:35.810
+Paste it into the 2FA key field on our site: the 6-digit code Google asks for appears below it.
+
+8
+00:00:35.810 --> 00:00:45.730
+Back in Google, press Next, type that code and press Verify.
+
+9
+00:00:45.730 --> 00:00:49.230
+Done: the authenticator app is set up.
+
