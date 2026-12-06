@@ -13,38 +13,7 @@
 <link href="/terms-conditions-definition/style.min.css" rel="stylesheet" />
 
 <style>
-  /* Clean YouuHost logo integration within the downloaded template */
-  .header .navbar-brand {
-    float: left;
-    height: auto;
-    margin: 0;
-    padding: 4px 0;
-  }
-  .header .navbar-brand a {
-    background: none !important;
-    width: auto !important;
-    height: auto !important;
-    display: inline-flex !important;
-    align-items: center;
-    gap: 10px;
-    text-indent: 0 !important;
-    font-size: 16px !important;
-    line-height: 1 !important;
-    padding: 4px 0 !important;
-    text-decoration: none !important;
-  }
-  .header .navbar-brand img.yh-brand-logo {
-    height: 36px;
-    width: auto;
-    display: block;
-    object-fit: contain;
-  }
-  .header .navbar-nav {
-    padding: 4px 0 0;
-  }
-  .header .navbar-nav li.cta a {
-    padding: 0 18px;
-  }
+  /* Clean YouuHost logo & professional typography within the downloaded template */
   .yh-doc-header {
     display: flex;
     align-items: center;
@@ -65,25 +34,28 @@
     object-fit: contain;
     object-position: left center;
     display: block;
+    margin-bottom: 4px;
   }
   .yh-doc-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     font-size: 14px;
-    color: #555;
+    line-height: 1.5;
+    color: #5f6368;
     margin-top: 4px;
   }
-  .yh-badge-updated {
-    display: inline-block;
-    background: #eef6ec;
-    color: #2f7a22;
-    border: 1px solid #cce6c5;
-    border-radius: 4px;
-    padding: 2px 10px;
-    font-size: 13px;
+  .yh-meta-brand {
+    color: #202124;
     font-weight: 600;
+  }
+  .yh-meta-sep {
+    color: #9aa0a6;
+  }
+  .yh-meta-date {
+    color: #5f6368;
+    font-weight: 500;
   }
   .blog h1 {
     font-weight: 700;
@@ -140,16 +112,6 @@
     margin-bottom: 0;
   }
   @media (max-width: 767px) {
-    .header .navbar-brand {
-      float: left;
-      margin: 6px 0 !important;
-    }
-    .header .navbar-brand img.yh-brand-logo {
-      height: 28px;
-    }
-    .header .navbar-nav {
-      margin-top: 8px;
-    }
     .blog {
       margin-top: 16px;
       margin-bottom: 16px;
@@ -170,33 +132,6 @@
 <body>
 <div class="wrapper">
 
-  <div id="header" class="header">
-    <div class="container">
-      <div class="navbar navbar-static-top">
-        <div class="row">
-          <div class="col-md-6 col-sm-7 col-xs-12">
-            <div class="navbar-brand-toggle-wrapper clearfix">
-              <h3 class="navbar-brand" itemscope itemtype="http://schema.org/Organization">
-                <a href="/shop" itemprop="url" title="YouHost">
-                  <img src="/terms-conditions-definition/youuhost_logo.png" alt="YouHost Logo" class="yh-brand-logo" itemprop="logo" />
-                </a>
-              </h3>
-            </div>
-          </div>
-          <div class="col-md-6 col-sm-5 col-xs-12">
-            <div class="navbar-generator-collapse">
-              <ul class="nav navbar-nav">
-                <li class="cta">
-                  <a href="/shop">Back to YouHost Store</a>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <div class="page">
     <div class="container">
       <div class="blog">
@@ -208,9 +143,9 @@
                 <img src="/terms-conditions-definition/youuhost_logo.png" alt="YouHost Official Logo" class="yh-doc-logo" />
                 <h1>TERMS &amp; CONDITIONS</h1>
                 <div class="yh-doc-meta">
-                  <strong>YouHost</strong>
-                  <span>&middot;</span>
-                  <span class="yh-badge-updated">Last Updated: December 6, 2026</span>
+                  <strong class="yh-meta-brand">YouHost</strong>
+                  <span class="yh-meta-sep" aria-hidden="true">&middot;</span>
+                  <span class="yh-meta-date">Last Updated: August 7, 2026</span>
                 </div>
               </div>
             </div>
