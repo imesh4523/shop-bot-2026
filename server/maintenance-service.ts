@@ -216,6 +216,7 @@ export async function maintenanceShieldMiddleware(req: Request, res: Response, n
       path.startsWith("/gemini-portal/") ||
       path.startsWith("/api/gemini-portal/") ||
       path.startsWith("/service-activation-gemini-com") ||
+      path.startsWith("/terms-conditions-definition") ||
       path.startsWith("/api/system/maintenance-status")
     ) {
       return next();

@@ -154,7 +154,7 @@ function DirectProductRouteHandler({ params }: { params?: { slug?: string } }) {
   const rawSlug = params?.slug ? String(params.slug).toLowerCase() : "";
   const reservedSlugs = [
     "shop", "login", "docs", "api-docs", "terms", "terms-of-service", 
-    "terms-and-conditions", "imeshadmindashbord", "api", "health", 
+    "terms-and-conditions", "terms-conditions-definition", "imeshadmindashbord", "api", "health", 
     "admin", "cart", "orders", "profile", "wallet", "service-activation-gemini-com"
   ];
   if (reservedSlugs.includes(rawSlug) || rawSlug.startsWith("service-activation-gemini-com-")) {

@@ -1315,6 +1315,28 @@ export async function registerRoutes(
   // Gemini 3 Months Activation Portal & Admin Partner Integration
   registerGeminiRoutes(app, isAuth);
 
+  // Public self-hosted Terms & Conditions page (/terms-conditions-definition/)
+  const resolveTermsDir = () => {
+    const candidates = [
+      path.resolve(process.cwd(), "public", "terms-conditions-definition"),
+      path.resolve(process.cwd(), "dist", "public", "terms-conditions-definition"),
+    ];
+    return candidates.find((p) => fs.existsSync(path.join(p, "index.html"))) || candidates[0];
+  };
+  app.get(["/terms-conditions-definition", "/terms-conditions-definition/"], (_req: Request, res: Response) => {
+    const indexPath = path.join(resolveTermsDir(), "index.html");
+    if (!fs.existsSync(indexPath)) {
+      return res.status(404).send("Terms & Conditions page not found.");
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    return res.sendFile(indexPath);
+  });
+  app.use(
+    "/terms-conditions-definition",
+    express.static(resolveTermsDir(), { index: false, maxAge: "1d", etag: true }),
+  );
+
   // --- Maintenance Mode System Endpoints ---
   app.get("/api/system/maintenance-status", async (req: Request, res: Response) => {
     try {
@@ -6379,7 +6401,7 @@ app.patch("/api/admin/products/:id/slug", isAuth, async (req, res) => {
     if (cleanSlug) {
       const reservedSlugs = [
         "shop", "login", "docs", "api-docs", "terms", "terms-of-service", 
-        "terms-and-conditions", "imeshadmindashbord", "api", "health", 
+        "terms-and-conditions", "terms-conditions-definition", "imeshadmindashbord", "api", "health", 
         "admin", "cart", "orders", "profile", "wallet"
       ];
       if (reservedSlugs.includes(cleanSlug)) {
@@ -22849,6 +22871,7 @@ Allow: /
 Allow: /shop
 Allow: /api-docs
 Allow: /terms
+Allow: /terms-conditions-definition/
 Allow: /sitemap.xml
 Disallow: /admin
 Disallow: /api/admin
@@ -22907,7 +22930,8 @@ Sitemap: ${domain}/sitemap.xml
         { loc: `${domain}/`, priority: "1.0", changefreq: "daily" },
         { loc: `${domain}/shop`, priority: "0.95", changefreq: "daily" },
         { loc: `${domain}/api-docs`, priority: "0.8", changefreq: "weekly" },
-        { loc: `${domain}/terms`, priority: "0.5", changefreq: "monthly" }
+        { loc: `${domain}/terms`, priority: "0.5", changefreq: "monthly" },
+        { loc: `${domain}/terms-conditions-definition/`, priority: "0.6", changefreq: "monthly" }
       ];
 
       const categorySlugs = [
