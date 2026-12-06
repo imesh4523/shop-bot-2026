@@ -1449,6 +1449,9 @@ export class GeminiService {
 
     const nextMax = patch.maxUses !== undefined ? Math.max(existing.usedUses, Math.floor(Number(patch.maxUses))) : existing.maxUses;
     let nextStatus = patch.status ?? existing.status;
+    if (patch.status === "active" && existing.usedUses >= nextMax) {
+      throw new Error("All quota uses are already consumed; increase Max Uses first to reactivate.");
+    }
     if (patch.status === undefined && nextMax > existing.usedUses && existing.status === "exhausted") {
       nextStatus = "active";
     }
@@ -1465,6 +1468,41 @@ export class GeminiService {
       .where(eq(geminiClientLinks.id, id))
       .returning();
     return updated;
+  }
+
+  /**
+   * Cancels a generated client link from Admin: cancels any queued tasks tied to it and marks the link revoked.
+   */
+  public static async cancelClientLink(id: number): Promise<{ link: GeminiClientLinkRow; cancelledTasks: number }> {
+    await this.ensureTables();
+    const [existing] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, id)).limit(1);
+    if (!existing) throw new Error("Client link not found");
+
+    const queuedTasks = await db
+      .select()
+      .from(geminiTasks)
+      .where(and(eq(geminiTasks.clientLinkId, id), inArray(geminiTasks.status, ["pending", "queued"])));
+
+    let cancelledTasks = 0;
+    for (const t of queuedTasks) {
+      try {
+        await this.adminCancelTask(t.publicId);
+        cancelledTasks += 1;
+      } catch {
+        // Task may already be processing upstream; continue revoking link
+      }
+    }
+
+    const [updated] = await db
+      .update(geminiClientLinks)
+      .set({
+        status: "revoked",
+        updatedAt: new Date(),
+      })
+      .where(eq(geminiClientLinks.id, id))
+      .returning();
+
+    return { link: updated, cancelledTasks };
   }
 
   public static async deleteClientLink(id: number): Promise<void> {

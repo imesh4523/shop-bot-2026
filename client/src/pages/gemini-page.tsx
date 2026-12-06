@@ -493,6 +493,23 @@ export default function GeminiPage() {
     },
   });
 
+  const cancelClientLinkMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await fetch(`/api/admin/gemini/client-links/${id}/cancel`, { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "Cancel failed");
+      return json;
+    },
+    onSuccess: (res: any) => {
+      invalidateOverview();
+      const extra = res?.cancelledTasks ? ` (${res.cancelledTasks} queued task cancelled & refunded)` : "";
+      toast({ title: "Client Link Cancelled", description: `Link disabled immediately.${extra}` });
+    },
+    onError: (err: any) => {
+      toast({ title: "Cancel Failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   const submitAdminTaskMutation = useMutation({
     mutationFn: async () => {
       const body: any = {
@@ -657,13 +674,113 @@ export default function GeminiPage() {
         return <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30">{status}</Badge>;
       case "pending":
       case "running":
+      case "queued":
         return <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/30">{status}</Badge>;
       case "paused":
       case "exhausted":
         return <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">{status}</Badge>;
+      case "revoked":
+        return <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/30">cancelled</Badge>;
       default:
         return <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/30">{status}</Badge>;
     }
+  };
+
+  const renderClientLinkActions = (link: ClientLink, compact = false) => {
+    const url = buildPublicPortalUrl(link.fullSlug);
+    const btnCls = compact ? "h-8 px-2 text-xs" : "h-8 text-xs";
+    return (
+      <>
+        <Button size="sm" variant="outline" className={`${btnCls} border-white/15 text-white`} onClick={() => copyToClipboard(link.accessKey, "Generated Key")}>
+          <Copy className="w-3.5 h-3.5 mr-1 shrink-0" />
+          <span className="truncate">Copy Key</span>
+        </Button>
+        <Button size="sm" variant="outline" className={`${btnCls} border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20`} onClick={() => copyToClipboard(url, "Client Link")}>
+          {copiedText === url ? <Check className="w-3.5 h-3.5 mr-1 shrink-0" /> : <Copy className="w-3.5 h-3.5 mr-1 shrink-0" />}
+          <span className="truncate">Copy URL</span>
+        </Button>
+        <Button size="sm" variant="outline" className={`${btnCls} border-sky-500/35 text-sky-200`} onClick={() => window.open(url, "_blank")}>
+          <ExternalLink className="w-3.5 h-3.5 mr-1 shrink-0" />
+          <span className="truncate">Open</span>
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className={`${btnCls} border-white/15 text-white`}
+          onClick={() => {
+            setEditLink(link);
+            setEditLinkMaxUses(String(link.maxUses));
+            setEditLinkClientName(link.clientName || "");
+          }}
+        >
+          <span className="truncate">Edit Quota</span>
+        </Button>
+        {link.status === "active" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={`${btnCls} border-amber-500/30 text-amber-300`}
+            onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "paused" } })}
+            disabled={updateClientLinkMutation.isPending}
+          >
+            <PauseCircle className="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span className="truncate">Pause</span>
+          </Button>
+        ) : link.status === "paused" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={`${btnCls} border-emerald-500/30 text-emerald-300`}
+            onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "active" } })}
+            disabled={updateClientLinkMutation.isPending}
+          >
+            <PlayCircle className="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span className="truncate">Resume</span>
+          </Button>
+        ) : null}
+        {link.status !== "revoked" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={`${btnCls} border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20`}
+            onClick={() => {
+              if (window.confirm(`Cancel link "${link.clientName || link.accessKey}"? It will stop working immediately and any queued orders will be cancelled.`)) {
+                cancelClientLinkMutation.mutate(link.id);
+              }
+            }}
+            disabled={cancelClientLinkMutation.isPending}
+          >
+            <XCircle className="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span className="truncate">Cancel Link</span>
+          </Button>
+        ) : link.usedUses < link.maxUses ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={`${btnCls} border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15`}
+            onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "active" } })}
+            disabled={updateClientLinkMutation.isPending}
+          >
+            <RotateCw className="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span className="truncate">Reactivate</span>
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 px-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+          title="Delete Link"
+          onClick={() => {
+            if (window.confirm(`Permanently delete link "${link.clientName || link.accessKey}"?`)) {
+              deleteClientLinkMutation.mutate(link.id);
+            }
+          }}
+          disabled={deleteClientLinkMutation.isPending}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </Button>
+      </>
+    );
   };
 
   return (
@@ -1106,34 +1223,8 @@ export default function GeminiPage() {
                                         </code>
                                       </div>
 
-                                      <div className="grid grid-cols-3 gap-1.5 pt-1 sm:flex sm:flex-wrap">
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-8 px-2 text-xs border-white/15 text-white"
-                                          onClick={() => copyToClipboard(link.accessKey, "Generated Key")}
-                                        >
-                                          <Copy className="w-3 h-3 mr-1 shrink-0" />
-                                          <span className="truncate">Copy Key</span>
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-8 px-2 text-xs border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                                          onClick={() => copyToClipboard(linkUrl, "Client Link")}
-                                        >
-                                          <Copy className="w-3 h-3 mr-1 shrink-0" />
-                                          <span className="truncate">Copy URL</span>
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-8 px-2 text-xs border-sky-500/35 text-sky-200"
-                                          onClick={() => window.open(linkUrl, "_blank")}
-                                        >
-                                          <ExternalLink className="w-3 h-3 mr-1 shrink-0" />
-                                          <span className="truncate">Open</span>
-                                        </Button>
+                                      <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {renderClientLinkActions(link, true)}
                                       </div>
                                     </div>
                                   );
@@ -1213,65 +1304,7 @@ export default function GeminiPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <Button size="sm" variant="outline" className="h-8 text-xs border-white/15 text-white" onClick={() => copyToClipboard(link.accessKey, "Generated Key")}>
-                            <Copy className="w-3.5 h-3.5 mr-1" /> Copy Key
-                          </Button>
-                          <Button size="sm" variant="outline" className="h-8 text-xs border-white/15 text-white" onClick={() => copyToClipboard(url, "Client Link")}>
-                            {copiedText === url ? <Check className="w-3.5 h-3.5 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
-                            Copy URL
-                          </Button>
-                          <Button size="sm" variant="outline" className="h-8 text-xs border-white/15 text-white" onClick={() => window.open(url, "_blank")}>
-                            <ExternalLink className="w-3.5 h-3.5 mr-1" /> Open
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 text-xs border-white/15 text-white"
-                            onClick={() => {
-                              setEditLink(link);
-                              setEditLinkMaxUses(String(link.maxUses));
-                              setEditLinkClientName(link.clientName || "");
-                            }}
-                          >
-                            Edit Quota
-                          </Button>
-                          {link.status === "active" ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs border-amber-500/30 text-amber-300"
-                              onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "paused" } })}
-                            >
-                              <PauseCircle className="w-3.5 h-3.5 mr-1" /> Pause
-                            </Button>
-                          ) : link.status === "paused" ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs border-emerald-500/30 text-emerald-300"
-                              onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "active" } })}
-                            >
-                              <PlayCircle className="w-3.5 h-3.5 mr-1" /> Resume
-                            </Button>
-                          ) : null}
-                          {link.status !== "revoked" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs border-rose-500/30 text-rose-300"
-                              onClick={() => updateClientLinkMutation.mutate({ id: link.id, patch: { status: "revoked" } })}
-                            >
-                              <Ban className="w-3.5 h-3.5 mr-1" /> Revoke
-                            </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 px-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
-                            onClick={() => deleteClientLinkMutation.mutate(link.id)}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
+                          {renderClientLinkActions(link, false)}
                         </div>
                       </div>
                     );
@@ -1611,7 +1644,7 @@ export default function GeminiPage() {
                             </p>
                           )}
                         </div>
-                        {t.status === "pending" && (
+                        {["pending", "queued"].includes(t.status) && (
                           <Button
                             size="sm"
                             variant="outline"

@@ -569,6 +569,15 @@ export function registerGeminiRoutes(
     }
   });
 
+  app.post("/api/admin/gemini/client-links/:id/cancel", isAuth, async (req, res) => {
+    try {
+      const result = await GeminiService.cancelClientLink(Number(req.params.id));
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ message: err?.message || "Failed to cancel client link" });
+    }
+  });
+
   app.delete("/api/admin/gemini/client-links/:id", isAuth, async (req, res) => {
     try {
       await GeminiService.deleteClientLink(Number(req.params.id));
