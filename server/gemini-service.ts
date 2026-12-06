@@ -630,6 +630,7 @@ export class GeminiService {
   public static startStatusWarmup(): void {
     if (statusWarmupStarted) return;
     statusWarmupStarted = true;
+    this.reconcileClientLinkRefunds().catch(() => {});
     this.refreshWarmStatusSnapshot().catch(() => {});
     const timer = setInterval(() => {
       this.refreshWarmStatusSnapshot().catch(() => {});
@@ -1559,14 +1560,21 @@ export class GeminiService {
     }
 
     if (resolved.kind === "client_link" && resolved.clientLinkRow && resolved.partnerKeyRow) {
-      const link = resolved.clientLinkRow;
+      let link = resolved.clientLinkRow;
       if (link.status === "revoked") return { exists: false };
 
+      // Self-heal: any failed or cancelled task on this link must release its quota slot & reactivate the link
+      await this.reconcileClientLinkRefunds(link.id);
+      const [freshLink] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, link.id)).limit(1);
+      if (freshLink) link = freshLink;
+
       let partnerRemaining = resolved.partnerKeyRow.remainingUses;
+      let partnerStatus = resolved.partnerKeyRow.status;
       let syncedNow = false;
       try {
         const bal = await this.fetchBalance(resolved.partnerCdk, force);
         partnerRemaining = bal.remaining_uses;
+        partnerStatus = bal.remaining_uses > 0 ? "active" : "exhausted";
         syncedNow = true;
         await db
           .update(geminiPartnerKeys)
@@ -1574,7 +1582,7 @@ export class GeminiService {
             totalUses: bal.total_uses,
             usedUses: bal.used_uses,
             remainingUses: bal.remaining_uses,
-            status: bal.remaining_uses > 0 ? "active" : "exhausted",
+            status: partnerStatus,
             lastCheckedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -1588,7 +1596,7 @@ export class GeminiService {
       const linkRemaining = Math.max(0, link.maxUses - link.usedUses);
       const pendingInitialSync = !syncedNow && resolved.partnerKeyRow.lastCheckedAt === null;
       const effectiveLeft = pendingInitialSync ? linkRemaining : Math.max(0, Math.min(linkRemaining, partnerRemaining));
-      const isActive = link.status === "active" && resolved.partnerKeyRow.status !== "disabled";
+      const isActive = link.status === "active" && partnerStatus !== "disabled";
 
       return {
         exists: true,
@@ -1673,7 +1681,7 @@ export class GeminiService {
     await pool.query(
       `UPDATE gemini_client_links
        SET used_uses = GREATEST(0, used_uses - 1),
-           status = CASE WHEN status = 'exhausted' AND GREATEST(0, used_uses - 1) < max_uses THEN 'active' ELSE status END,
+           status = CASE WHEN status IN ('exhausted', 'disabled') AND GREATEST(0, used_uses - 1) < max_uses THEN 'active' ELSE status END,
            updated_at = NOW()
        WHERE id = $1`,
       [linkId],
@@ -1689,6 +1697,52 @@ export class GeminiService {
     if ((upd.rowCount ?? 0) > 0 && task.clientLinkId) {
       await this.releaseClientLinkUse(task.clientLinkId);
     }
+  }
+
+  /**
+   * Ensures any failed or cancelled task refunds its client link quota slot and invalidates cached balance.
+   */
+  private static async applyTerminalRefundIfFailedOrCancelled(
+    updated: GeminiTaskRow,
+    upstreamRefunded?: unknown,
+    partnerCdk?: string | null,
+  ): Promise<void> {
+    const st = String(updated.status || "").toLowerCase();
+    if (st === "failed" || st === "cancelled" || Boolean(upstreamRefunded)) {
+      await this.markTaskRefundedIfEligible(updated);
+      updated.refunded = true;
+      if (partnerCdk) {
+        cachedBalanceMap.delete(hashGeminiKey(partnerCdk));
+      }
+    }
+  }
+
+  /**
+   * Reconciles any failed or cancelled tasks that have not yet released their client link quota slot.
+   */
+  public static async reconcileClientLinkRefunds(clientLinkId?: number): Promise<number> {
+    const cond = clientLinkId
+      ? and(
+          eq(geminiTasks.clientLinkId, clientLinkId),
+          inArray(geminiTasks.status, ["failed", "cancelled"]),
+          eq(geminiTasks.refunded, false),
+        )
+      : and(inArray(geminiTasks.status, ["failed", "cancelled"]), eq(geminiTasks.refunded, false));
+
+    const rows = await db.select().from(geminiTasks).where(cond).limit(200);
+    for (const r of rows) {
+      await this.markTaskRefundedIfEligible(r);
+    }
+
+    if (clientLinkId) {
+      await pool.query(
+        `UPDATE gemini_client_links
+         SET status = 'active', updated_at = NOW()
+         WHERE id = $1 AND status IN ('exhausted', 'disabled') AND used_uses < max_uses`,
+        [clientLinkId],
+      );
+    }
+    return rows.length;
   }
 
   public static async submitPortalOrder(input: {
@@ -1853,6 +1907,7 @@ export class GeminiService {
       }
 
       cachedBalanceMap.delete(hashGeminiKey(resolved.partnerCdk));
+      await this.applyTerminalRefundIfFailedOrCancelled(saved, t.refunded, resolved.partnerCdk);
       if (["success", "failed"].includes(String(saved.status || "").toLowerCase())) {
         void this.notifyGeminiTaskResult("pending", saved);
       }
@@ -1926,10 +1981,7 @@ export class GeminiService {
           .where(eq(geminiTasks.id, task.id))
           .returning();
 
-        if (t.refunded) {
-          await this.markTaskRefundedIfEligible(updated);
-          updated.refunded = true;
-        }
+        await this.applyTerminalRefundIfFailedOrCancelled(updated, t.refunded, partnerCdk);
         void this.notifyGeminiTaskResult(task.status, updated);
         if (task.partnerKeyId && t.remaining_uses !== undefined) {
           await db
@@ -2007,10 +2059,8 @@ export class GeminiService {
           })
           .where(eq(geminiTasks.id, matched.id))
           .returning();
-        if (ut.refunded) {
-          await this.markTaskRefundedIfEligible(updated);
-          updated.refunded = true;
-        }
+        const cdkForTask = matched.partnerKeyId ? cdkByPartnerId.get(matched.partnerKeyId) : undefined;
+        await this.applyTerminalRefundIfFailedOrCancelled(updated, ut.refunded, cdkForTask);
         void this.notifyGeminiTaskResult(matched.status, updated);
         updatedByPublicId.set(updated.publicId, updated);
       }
@@ -2065,10 +2115,7 @@ export class GeminiService {
                 })
                 .where(eq(geminiTasks.id, existing.id))
                 .returning();
-              if (ut.refunded) {
-                await this.markTaskRefundedIfEligible(updated);
-                updated.refunded = true;
-              }
+              await this.applyTerminalRefundIfFailedOrCancelled(updated, ut.refunded, resolved.partnerCdk);
               void this.notifyGeminiTaskResult(existing.status, updated);
             } else {
               await db.insert(geminiTasks).values({
@@ -2385,22 +2432,26 @@ export class GeminiService {
             continue;
           }
           const publicId = makeTaskPublicId(Number(ct.task_id));
-          await db.insert(geminiTasks).values({
-            publicId,
-            upstreamTaskId: Number(ct.task_id),
-            partnerKeyId: rr.resolved.partnerKeyRow?.id ?? null,
-            clientLinkId: rr.resolved.clientLinkRow?.id ?? null,
-            keyHash: rr.resolved.keyHash,
-            keyMask: rr.resolved.keyMask,
-            email: ct.email || rr.email,
-            verificationMethod: rr.isBackup ? "backup_code" : "authenticator",
-            idempotencyKey: `${clientBatchId}-${rr.line}`,
-            batchPublicId,
-            status: String(ct.status || "pending"),
-            refunded: false,
-            charged: 1,
-            lastSyncedAt: new Date(),
-          });
+          const [savedBatchTask] = await db
+            .insert(geminiTasks)
+            .values({
+              publicId,
+              upstreamTaskId: Number(ct.task_id),
+              partnerKeyId: rr.resolved.partnerKeyRow?.id ?? null,
+              clientLinkId: rr.resolved.clientLinkRow?.id ?? null,
+              keyHash: rr.resolved.keyHash,
+              keyMask: rr.resolved.keyMask,
+              email: ct.email || rr.email,
+              verificationMethod: rr.isBackup ? "backup_code" : "authenticator",
+              idempotencyKey: `${clientBatchId}-${rr.line}`,
+              batchPublicId,
+              status: String(ct.status || "pending"),
+              refunded: false,
+              charged: 1,
+              lastSyncedAt: new Date(),
+            })
+            .returning();
+          await this.applyTerminalRefundIfFailedOrCancelled(savedBatchTask, ct.refunded, rr.resolved.partnerCdk);
           savedRowsJson.push({ line: rr.line, state: "created", id: publicId, code: "" });
         } else {
           if (rr.resolved.clientLinkRow) {
