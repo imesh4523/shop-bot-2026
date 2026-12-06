@@ -75990,7 +75990,7 @@ function le() {
   var h2 = l2.getContext("2d");
   h2.fillStyle = "#fff", h2.fillRect(0, 0, l2.width, l2.height);
   var f2 = { ignoreMouse: true, ignoreAnimation: true, ignoreDimensions: true }, d2 = this;
-  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-BU9NFMt2.js"), true ? [] : void 0)).catch(function(t4) {
+  return (i$4.canvg ? Promise.resolve(i$4.canvg) : __vitePreload(() => import("./index.es-D6eAu_gt.js"), true ? [] : void 0)).catch(function(t4) {
     return Promise.reject(new Error("Could not load canvg: " + t4));
   }).then(function(t4) {
     return t4.default ? t4.default : t4;
@@ -115718,16 +115718,12 @@ function ApiDocsPage() {
           ] })
         ] }) })
       ] }),
-      activeTab === "scalar" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b14] shadow-2xl relative min-h-[750px] flex flex-col", children: [
-        iframeLoading && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute inset-0 z-10 bg-[#0b0b14] flex flex-col items-center justify-center gap-3", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(RefreshCw, { className: "w-8 h-8 text-[#6C5CE7] animate-spin" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-bold text-white", children: "Loading Scalar API Portal..." }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-white/50", children: "Fetching OpenAPI specification" })
-        ] }),
+      activeTab === "scalar" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 rounded-3xl overflow-hidden border border-white/10 bg-[#f8f9fd] shadow-2xl relative min-h-[750px] flex flex-col", children: [
+        iframeLoading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 z-10 bg-[#f8f9fd] flex items-center justify-center", children: /* @__PURE__ */ jsxRuntimeExports.jsx(LottiePayment, { size: 140 }) }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "iframe",
           {
-            src: "/docs",
+            src: "/docs?embed=1",
             title: "youuhost Scalar Documentation",
             className: "w-full h-full min-h-[750px] border-0 flex-1 block",
             onLoad: () => setIframeLoading(false),
@@ -142708,13 +142704,7 @@ function ChristmasSnow() {
   );
 }
 function PageLoader() {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-[999] flex flex-col items-center justify-center bg-[#F8F9FD] animate-in fade-in duration-200", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex flex-col items-center justify-center", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(LottiePayment, { size: 160 }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 mt-4 text-[#6C5CE7] font-semibold text-xs animate-pulse", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Loading YouuHost..." })
-    ] })
-  ] }) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-[999] flex items-center justify-center bg-[#F8F9FD] animate-in fade-in duration-200", children: /* @__PURE__ */ jsxRuntimeExports.jsx(LottiePayment, { size: 160 }) });
 }
 function isAdminHost() {
   if (typeof window === "undefined") return true;

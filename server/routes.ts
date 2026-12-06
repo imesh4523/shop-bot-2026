@@ -855,9 +855,10 @@ export async function registerRoutes(
       const baseUrl = await getAppBaseUrl(req);
       const spec = getOpenApiSpec(baseUrl);
       const specJson = JSON.stringify(spec).replace(/</g, '\\u003c');
+      const isEmbed = req.query?.embed === "1";
 
       res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.setHeader("Access-Control-Allow-Origin", "*");
       res.send(`<!DOCTYPE html>
 <html lang="en">
@@ -872,71 +873,89 @@ export async function registerRoutes(
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
-      background-color: #0b0b14;
+      min-height: 100%;
+      background-color: #f8f9fd;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #ffffff;
-    }
-    #top-nav {
-      background: #151235;
-      border-bottom: 1px solid rgba(255,255,255,0.1);
-      padding: 10px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 13px;
-    }
-    #top-nav a {
-      color: #ffffff;
-      text-decoration: none;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      background: rgba(255,255,255,0.1);
-      border-radius: 8px;
-    }
-    #top-nav a:hover {
-      background: #6C5CE7;
     }
     #app {
       width: 100%;
-      min-height: calc(100vh - 50px);
+      min-height: 100vh;
     }
-    @keyframes spin {
-      to { transform: rotate(360deg); }
+    #yh-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f8f9fd;
+      transition: opacity 0.22s ease;
     }
-    .spinner {
-      width: 36px;
-      height: 36px;
-      border: 3px solid rgba(255,255,255,0.1);
-      border-top-color: #6C5CE7;
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
+    #yh-loader.is-done {
+      opacity: 0;
+      pointer-events: none;
     }
+    @keyframes yhSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    @keyframes yhPulse {
+      0%, 100% { transform: scale(0.86); opacity: 0.88; }
+      50% { transform: scale(1.14); opacity: 1; }
+    }
+    .yh-dots {
+      width: 140px;
+      height: 140px;
+      animation: yhSpin 1.65s linear infinite;
+    }
+    .yh-dots circle {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: yhPulse 1.4s ease-in-out infinite;
+    }
+    .yh-dots circle:nth-child(2) { animation-delay: -0.22s; }
+    .yh-dots circle:nth-child(3) { animation-delay: -0.44s; }
+    .yh-dots circle:nth-child(4) { animation-delay: -0.66s; }
+    .yh-dots circle:nth-child(5) { animation-delay: -0.88s; }
+    .yh-dots circle:nth-child(6) { animation-delay: -1.10s; }
   </style>
 </head>
 <body>
-  <div id="top-nav">
-    <a href="/" id="back-btn">← Back to Store</a>
-    <span style="color:rgba(255,255,255,0.7);font-family:monospace;font-size:12px;">Base URL: https://api.youuhost.com/api/v1</span>
-    <a href="/openapi.json" target="_blank" style="background:transparent;border:1px solid rgba(255,255,255,0.2);">OpenAPI JSON ↗</a>
-  </div>
+  ${isEmbed ? "" : `<div id="yh-loader" aria-hidden="true">
+    <svg class="yh-dots" viewBox="0 0 150 150" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="75" cy="43" r="10.5" fill="rgb(255,117,232)" />
+      <circle cx="102.7" cy="59" r="9.5" fill="rgb(255,128,196)" />
+      <circle cx="102.7" cy="91" r="8.5" fill="rgb(255,135,176)" />
+      <circle cx="75" cy="107" r="9.5" fill="rgb(255,146,138)" />
+      <circle cx="47.3" cy="91" r="8.5" fill="rgb(255,159,99)" />
+      <circle cx="47.3" cy="59" r="9.5" fill="rgb(255,175,49)" />
+    </svg>
+  </div>`}
 
-  <div id="app">
-    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:70vh;">
-      <div class="spinner"></div>
-      <p style="margin-top:16px;font-weight:700;font-size:14px;color:rgba(255,255,255,0.9);">Loading youuhost API Reference...</p>
-      <p style="font-size:12px;color:rgba(255,255,255,0.5);margin-top:4px;">Fetching endpoints and schemas</p>
-    </div>
-  </div>
-
-  <script id="api-reference" type="application/json">
-    ${specJson}
-  </script>
+  <div id="app"></div>
 
   <script type="module">
+    const appEl = document.getElementById('app');
+    const loaderEl = document.getElementById('yh-loader');
+    let dismissed = false;
+    function hideLoader() {
+      if (dismissed || !loaderEl) return;
+      dismissed = true;
+      loaderEl.classList.add('is-done');
+      setTimeout(() => { try { loaderEl.remove(); } catch {} }, 250);
+    }
+
+    if (loaderEl && appEl) {
+      const obs = new MutationObserver(() => {
+        if (appEl.children.length > 0 && appEl.innerText && appEl.innerText.trim().length > 20) {
+          obs.disconnect();
+          setTimeout(hideLoader, 120);
+        }
+      });
+      obs.observe(appEl, { childList: true, subtree: true });
+      setTimeout(hideLoader, 12000);
+    }
+
     import { createApiReference } from 'https://cdn.jsdelivr.net/npm/@scalar/api-reference/esm.js';
 
     try {
@@ -951,6 +970,7 @@ export async function registerRoutes(
       });
     } catch (err) {
       console.error("Scalar init error:", err);
+      hideLoader();
     }
   </script>
 </body>

@@ -20,6 +20,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LottiePayment } from "@/components/lottie-loader";
 
 interface EndpointInfo {
   method: "GET" | "POST";
@@ -457,18 +458,16 @@ export default function ApiDocsPage() {
           </div>
         )}
 
-        {/* TAB 2: SCALAR SWAGGER FULL VIEW (With graceful loading state) */}
+        {/* TAB 2: SCALAR SWAGGER FULL VIEW */}
         {activeTab === "scalar" && (
-          <div className="flex-1 rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b14] shadow-2xl relative min-h-[750px] flex flex-col">
+          <div className="flex-1 rounded-3xl overflow-hidden border border-white/10 bg-[#f8f9fd] shadow-2xl relative min-h-[750px] flex flex-col">
             {iframeLoading && (
-              <div className="absolute inset-0 z-10 bg-[#0b0b14] flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-8 h-8 text-[#6C5CE7] animate-spin" />
-                <p className="text-sm font-bold text-white">Loading Scalar API Portal...</p>
-                <p className="text-xs text-white/50">Fetching OpenAPI specification</p>
+              <div className="absolute inset-0 z-10 bg-[#f8f9fd] flex items-center justify-center">
+                <LottiePayment size={140} />
               </div>
             )}
             <iframe
-              src="/docs"
+              src="/docs?embed=1"
               title="youuhost Scalar Documentation"
               className="w-full h-full min-h-[750px] border-0 flex-1 block"
               onLoad={() => setIframeLoading(false)}

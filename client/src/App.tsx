@@ -65,14 +65,8 @@ import { LottiePayment } from "@/components/lottie-loader";
 
 function PageLoader() {
   return (
-    <div className="fixed inset-0 z-[999] flex flex-col items-center justify-center bg-[#F8F9FD] animate-in fade-in duration-200">
-      <div className="relative flex flex-col items-center justify-center">
-        <LottiePayment size={160} />
-        <div className="flex items-center gap-2 mt-4 text-[#6C5CE7] font-semibold text-xs animate-pulse">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Loading YouuHost...</span>
-        </div>
-      </div>
+    <div className="fixed inset-0 z-[999] flex items-center justify-center bg-[#F8F9FD] animate-in fade-in duration-200">
+      <LottiePayment size={160} />
     </div>
   );
 }
