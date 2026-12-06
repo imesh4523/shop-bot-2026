@@ -92,6 +92,7 @@ export function registerGeminiRoutes(
   app: Express,
   isAuth: (req: Request, res: Response, next: NextFunction) => void,
 ) {
+  GeminiService.startStatusWarmup();
   const portalDir = resolveGeminiPortalDir();
   let cachedIndexHtml: string | null = null;
 

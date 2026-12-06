@@ -150,14 +150,15 @@
     if (variant === 3) {
       var rg = g.createRadialGradient(0, 0, 0, 0, 0, 10);
       if (isLight) {
-        rg.addColorStop(0, 'rgba(56,152,236,0.92)');
-        rg.addColorStop(0.45, 'rgba(125,211,252,0.68)');
-        rg.addColorStop(0.85, 'rgba(186,230,253,0.22)');
-        rg.addColorStop(1, 'rgba(186,230,253,0)');
+        rg.addColorStop(0, 'rgba(14,116,228,0.96)');
+        rg.addColorStop(0.45, 'rgba(56,189,248,0.78)');
+        rg.addColorStop(0.85, 'rgba(125,211,252,0.28)');
+        rg.addColorStop(1, 'rgba(125,211,252,0)');
       } else {
-        rg.addColorStop(0, 'rgba(255,255,255,0.95)');
-        rg.addColorStop(0.45, 'rgba(224,242,254,0.55)');
-        rg.addColorStop(1, 'rgba(224,242,254,0)');
+        rg.addColorStop(0, 'rgba(125,211,252,0.98)');
+        rg.addColorStop(0.45, 'rgba(56,189,248,0.72)');
+        rg.addColorStop(0.85, 'rgba(14,165,233,0.22)');
+        rg.addColorStop(1, 'rgba(14,165,233,0)');
       }
       g.fillStyle = rg;
       g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.fill();
@@ -195,20 +196,20 @@
     }
 
     if (isLight) {
-      g.shadowColor = 'rgba(125,211,252,0.45)';
-      g.shadowBlur = 3;
-      g.strokeStyle = 'rgba(56,152,236,0.92)';
-      g.lineWidth = variant === 1 ? 2.1 : 2.3;
+      g.shadowColor = 'rgba(37,99,235,0.52)';
+      g.shadowBlur = 3.5;
+      g.strokeStyle = 'rgba(14,116,228,0.96)';
+      g.lineWidth = variant === 1 ? 2.15 : 2.35;
       traceArms();
     } else {
-      g.shadowColor = 'rgba(125,211,252,0.6)';
-      g.shadowBlur = 4;
-      g.strokeStyle = 'rgba(224,242,254,0.96)';
-      g.lineWidth = variant === 1 ? 2.0 : 2.2;
+      g.shadowColor = 'rgba(56,189,248,0.72)';
+      g.shadowBlur = 4.5;
+      g.strokeStyle = 'rgba(103,212,255,0.96)';
+      g.lineWidth = variant === 1 ? 2.05 : 2.25;
       traceArms();
     }
 
-    g.fillStyle = isLight ? 'rgba(186,230,253,0.98)' : 'rgba(224,242,254,0.98)';
+    g.fillStyle = isLight ? 'rgba(96,165,250,0.98)' : 'rgba(186,230,253,0.98)';
     g.beginPath(); g.arc(0, 0, 2.2, 0, Math.PI * 2); g.fill();
     return c;
   }
@@ -218,13 +219,18 @@
 
   var active = false, rafId = 0, flakes = [], lastTs = 0, w = 0, h = 0, dpr = 1;
 
-  function makeFlake(randomY) {
+  function makeFlake(staggerTop, index) {
     var depth = 0.2 + Math.random() * 0.8;
     var isSpeck = Math.random() < 0.36;
     var variant = isSpeck ? 3 : Math.floor(Math.random() * 3);
+    var viewH = h || window.innerHeight || 800;
+    // Always spawn strictly above the top edge so snowfall flows down cleanly on reload
+    var startY = staggerTop
+      ? (index % 4 === 0 ? -8 - Math.random() * 40 : -48 - Math.random() * Math.min(viewH * 0.75, 460))
+      : -16 - Math.random() * 52;
     return {
       x: Math.random() * (w || window.innerWidth),
-      y: randomY ? Math.random() * (h || window.innerHeight) : -20 - Math.random() * 48,
+      y: startY,
       size: isSpeck ? 3.5 + depth * 4.5 : 8.5 + depth * 12.5,
       vy: 18 + depth * 34,
       vx: (Math.random() - 0.5) * 9 * depth,
@@ -233,7 +239,7 @@
       phase: Math.random() * Math.PI * 2,
       rot: Math.random() * Math.PI * 2,
       vrot: isSpeck ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.65),
-      alpha: isSpeck ? 0.3 + depth * 0.45 : 0.42 + depth * 0.46,
+      alpha: isSpeck ? 0.38 + depth * 0.48 : 0.5 + depth * 0.44,
       variant: variant
     };
   }
@@ -245,7 +251,7 @@
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     var want = Math.min(72, Math.max(30, Math.round((w * h) / 24000)));
-    while (flakes.length < want) flakes.push(makeFlake(true));
+    while (flakes.length < want) flakes.push(makeFlake(true, flakes.length));
     if (flakes.length > want) flakes.length = want;
   }
 
@@ -302,6 +308,7 @@
     active = next;
     canvas.classList.toggle('is-on', active);
     if (active) {
+      flakes = [];
       resize();
       lastTs = performance.now();
       if (!rafId) rafId = requestAnimationFrame(tick);

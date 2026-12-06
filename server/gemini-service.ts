@@ -13,6 +13,7 @@ import {
 } from "@shared/schema";
 import { eq, desc, and, or, ilike, inArray, sql } from "drizzle-orm";
 import { encryptSensitive, decryptSensitive, isEncrypted } from "./crypto-vault";
+import { sendAdminPushNotification } from "./push-notifications";
 
 const DEFAULT_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
 const GEMINI_PEPPER =
@@ -301,6 +302,8 @@ let warmPortalStatus: { httpStatus: number; payload: Record<string, any>; fetche
 let statusRefreshInFlight: Promise<{ httpStatus: number; payload: Record<string, any>; fetchedAt: number }> | null = null;
 let statusWarmupStarted = false;
 let refMissStreak = 0;
+let activeTaskPollInFlight: Promise<void> | null = null;
+const notifiedTaskIds = new Set<number>();
 const cachedBalanceMap = new Map<string, { data: any; fetchedAt: number }>();
 const cachedTaskListMap = new Map<string, { fetchedAt: number }>();
 const syncInFlightMap = new Map<string, Promise<any>>();
@@ -632,6 +635,95 @@ export class GeminiService {
       this.refreshWarmStatusSnapshot().catch(() => {});
     }, 4000);
     if (typeof (timer as any).unref === "function") (timer as any).unref();
+
+    const taskTimer = setInterval(() => {
+      this.pollActiveTasks().catch(() => {});
+    }, 10000);
+    if (typeof (taskTimer as any).unref === "function") (taskTimer as any).unref();
+  }
+
+  /**
+   * Sends Admin Web Push + Telegram notification when a Gemini activation task transitions to success or failed.
+   */
+  public static async notifyGeminiTaskResult(prevStatus: string, updated: GeminiTaskRow): Promise<void> {
+    const prev = String(prevStatus || "").toLowerCase();
+    const next = String(updated.status || "").toLowerCase();
+    if (["success", "failed"].includes(prev)) return;
+    if (!["success", "failed"].includes(next)) return;
+    if (notifiedTaskIds.has(updated.id)) return;
+    if (notifiedTaskIds.size > 2000) notifiedTaskIds.clear();
+    notifiedTaskIds.add(updated.id);
+
+    try {
+      let clientLabel = "";
+      let partnerLabel = "";
+      if (updated.clientLinkId) {
+        const [link] = await db
+          .select({ clientName: geminiClientLinks.clientName, accessKey: geminiClientLinks.accessKey })
+          .from(geminiClientLinks)
+          .where(eq(geminiClientLinks.id, updated.clientLinkId))
+          .limit(1);
+        clientLabel = String(link?.clientName || "").trim() || String(link?.accessKey || "").trim();
+      }
+      if (updated.partnerKeyId) {
+        const [pk] = await db
+          .select({ label: geminiPartnerKeys.label })
+          .from(geminiPartnerKeys)
+          .where(eq(geminiPartnerKeys.id, updated.partnerKeyId))
+          .limit(1);
+        partnerLabel = String(pk?.label || "").trim();
+      }
+
+      const label = clientLabel
+        ? partnerLabel && partnerLabel !== clientLabel
+          ? `${clientLabel} · ${partnerLabel}`
+          : clientLabel
+        : partnerLabel || updated.keyMask;
+
+      const isSuccess = next === "success";
+      const title = isSuccess
+        ? `✅ Gemini Activated — ${label}`
+        : `❌ Gemini Failed — ${label}`;
+      const reasonPart = !isSuccess
+        ? ` · Reason: ${updated.errorCode || updated.statusText || "failed"}${updated.refunded ? " (Refunded)" : ""}`
+        : "";
+      const body = `${updated.email} · Key: ${updated.keyMask}${reasonPart}`;
+
+      await sendAdminPushNotification({
+        title,
+        body,
+        url: "/imeshadmindashbord/gemini",
+      });
+    } catch (err: any) {
+      console.error("[GeminiService] Admin push notification failed:", err?.message || err);
+    }
+  }
+
+  /**
+   * Background poller so active client/partner tasks settle & push-notify admin even if the user closes the page.
+   */
+  public static async pollActiveTasks(): Promise<void> {
+    if (activeTaskPollInFlight) return activeTaskPollInFlight;
+    activeTaskPollInFlight = (async () => {
+      try {
+        await this.ensureTables();
+        const activeRows = await db
+          .select()
+          .from(geminiTasks)
+          .where(inArray(geminiTasks.status, ["pending", "running", "queued", "unknown"]))
+          .orderBy(desc(geminiTasks.id))
+          .limit(50);
+        const syncable = activeRows.filter((r) => !!r.upstreamTaskId);
+        if (syncable.length > 0) {
+          await this.syncMultipleTasks(syncable);
+        }
+      } catch {
+        // swallow background poll errors
+      } finally {
+        activeTaskPollInFlight = null;
+      }
+    })();
+    return activeTaskPollInFlight;
   }
 
   public static async refreshWarmStatusSnapshot(): Promise<{
@@ -1761,6 +1853,9 @@ export class GeminiService {
       }
 
       cachedBalanceMap.delete(hashGeminiKey(resolved.partnerCdk));
+      if (["success", "failed"].includes(String(saved.status || "").toLowerCase())) {
+        void this.notifyGeminiTaskResult("pending", saved);
+      }
       return { created: [{ id: saved.publicId, email: saved.email }], rejected: [] };
     } catch (err: any) {
       if (err instanceof UpstreamApiError) {
@@ -1835,6 +1930,7 @@ export class GeminiService {
           await this.markTaskRefundedIfEligible(updated);
           updated.refunded = true;
         }
+        void this.notifyGeminiTaskResult(task.status, updated);
         if (task.partnerKeyId && t.remaining_uses !== undefined) {
           await db
             .update(geminiPartnerKeys)
@@ -1915,6 +2011,7 @@ export class GeminiService {
           await this.markTaskRefundedIfEligible(updated);
           updated.refunded = true;
         }
+        void this.notifyGeminiTaskResult(matched.status, updated);
         updatedByPublicId.set(updated.publicId, updated);
       }
 
@@ -1968,7 +2065,11 @@ export class GeminiService {
                 })
                 .where(eq(geminiTasks.id, existing.id))
                 .returning();
-              if (ut.refunded) await this.markTaskRefundedIfEligible(updated);
+              if (ut.refunded) {
+                await this.markTaskRefundedIfEligible(updated);
+                updated.refunded = true;
+              }
+              void this.notifyGeminiTaskResult(existing.status, updated);
             } else {
               await db.insert(geminiTasks).values({
                 publicId: makeTaskPublicId(Number(ut.task_id)),

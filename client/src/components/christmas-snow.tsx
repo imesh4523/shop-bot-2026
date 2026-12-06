@@ -35,17 +35,18 @@ function buildCrystalSprite(variant: number, isDark: boolean): HTMLCanvasElement
   g.lineJoin = "round";
 
   if (variant === 3) {
-    // Crisp distant snow dust speck (not a blurry ball)
+    // Crisp distant icy-blue snow dust speck (not a blurry ball)
     const r = g.createRadialGradient(0, 0, 0, 0, 0, 10);
     if (isDark) {
-      r.addColorStop(0, "rgba(255,255,255,0.95)");
-      r.addColorStop(0.45, "rgba(224,242,254,0.55)");
-      r.addColorStop(1, "rgba(224,242,254,0)");
+      r.addColorStop(0, "rgba(125,211,252,0.98)");
+      r.addColorStop(0.45, "rgba(56,189,248,0.72)");
+      r.addColorStop(0.85, "rgba(14,165,233,0.22)");
+      r.addColorStop(1, "rgba(14,165,233,0)");
     } else {
-      r.addColorStop(0, "rgba(56,152,236,0.92)");
-      r.addColorStop(0.45, "rgba(125,211,252,0.68)");
-      r.addColorStop(0.85, "rgba(186,230,253,0.22)");
-      r.addColorStop(1, "rgba(186,230,253,0)");
+      r.addColorStop(0, "rgba(14,116,228,0.96)");
+      r.addColorStop(0.45, "rgba(56,189,248,0.78)");
+      r.addColorStop(0.85, "rgba(125,211,252,0.28)");
+      r.addColorStop(1, "rgba(125,211,252,0)");
     }
     g.fillStyle = r;
     g.beginPath();
@@ -92,22 +93,23 @@ function buildCrystalSprite(variant: number, isDark: boolean): HTMLCanvasElement
   };
 
   if (!isDark) {
-    // Crisp icy light-blue snow crystals so flakes stand out clearly on white storefront background
-    g.shadowColor = "rgba(125, 211, 252, 0.45)";
-    g.shadowBlur = 3;
-    g.strokeStyle = "rgba(56, 152, 236, 0.92)";
-    g.lineWidth = variant === 1 ? 2.1 : 2.3;
+    // Vivid icy blue snow crystals so flakes stand out clearly on white storefront background
+    g.shadowColor = "rgba(37, 99, 235, 0.52)";
+    g.shadowBlur = 3.5;
+    g.strokeStyle = "rgba(14, 116, 228, 0.96)";
+    g.lineWidth = variant === 1 ? 2.15 : 2.35;
     traceArms();
   } else {
-    g.shadowColor = "rgba(125, 211, 252, 0.6)";
-    g.shadowBlur = 4;
-    g.strokeStyle = "rgba(224, 242, 254, 0.96)";
-    g.lineWidth = variant === 1 ? 2.0 : 2.2;
+    // Rich icy cyan-blue crystals on dark backgrounds
+    g.shadowColor = "rgba(56, 189, 248, 0.72)";
+    g.shadowBlur = 4.5;
+    g.strokeStyle = "rgba(103, 212, 255, 0.96)";
+    g.lineWidth = variant === 1 ? 2.05 : 2.25;
     traceArms();
   }
 
   // Crisp hex core highlight
-  g.fillStyle = isDark ? "rgba(224, 242, 254, 0.98)" : "rgba(186, 230, 253, 0.98)";
+  g.fillStyle = isDark ? "rgba(186, 230, 253, 0.98)" : "rgba(96, 165, 250, 0.98)";
   g.beginPath();
   g.arc(0, 0, 2.2, 0, Math.PI * 2);
   g.fill();
@@ -169,14 +171,20 @@ export function ChristmasSnow() {
     let dpr = Math.min(2, window.devicePixelRatio || 1);
     let lastTs = performance.now();
 
-    const makeFlake = (randomY: boolean): Flake => {
+    const makeFlake = (staggerTop: boolean, index = 0): Flake => {
       const depth = 0.2 + Math.random() * 0.8;
       const isSpeck = Math.random() < 0.36;
       const variant = isSpeck ? 3 : Math.floor(Math.random() * 3);
       const size = isSpeck ? 3.5 + depth * 4.5 : 8.5 + depth * 12.5;
+      // Always start strictly above the top viewport edge so snow cascades down on refresh instead of popping mid-screen
+      const startY = staggerTop
+        ? index % 4 === 0
+          ? -8 - Math.random() * 40
+          : -48 - Math.random() * Math.min(height * 0.75, 460)
+        : -16 - Math.random() * 52;
       return {
         x: Math.random() * width,
-        y: randomY ? Math.random() * height : -20 - Math.random() * 48,
+        y: startY,
         size,
         depth,
         vy: 18 + depth * 34,
@@ -186,13 +194,13 @@ export function ChristmasSnow() {
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI * 2,
         vrot: isSpeck ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.65),
-        alpha: isSpeck ? 0.3 + depth * 0.45 : 0.42 + depth * 0.46,
+        alpha: isSpeck ? 0.38 + depth * 0.48 : 0.5 + depth * 0.44,
         variant,
       };
     };
 
     const targetCount = () => Math.min(72, Math.max(30, Math.round((width * height) / 24000)));
-    let flakes: Flake[] = Array.from({ length: targetCount() }, () => makeFlake(true));
+    let flakes: Flake[] = Array.from({ length: targetCount() }, (_, i) => makeFlake(true, i));
 
     const resize = () => {
       width = window.innerWidth;
@@ -201,7 +209,7 @@ export function ChristmasSnow() {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       const want = targetCount();
-      while (flakes.length < want) flakes.push(makeFlake(true));
+      while (flakes.length < want) flakes.push(makeFlake(true, flakes.length));
       if (flakes.length > want) flakes.length = want;
     };
 
