@@ -11821,7 +11821,7 @@ async function startInspectorBotInstance(token: string | null | undefined): Prom
   await inspectorBot.deleteWebHook().catch(() => {});
   patchBotMethods(inspectorBot);
   setupInspectorBotHandlers(inspectorBot);
-  await inspectorBot.startPolling();
+  inspectorBot.startPolling().catch((err: any) => console.error('[INSPECTOR BOT] startPolling error:', err?.message || err));
   console.log(`[INSPECTOR BOT] Dedicated Inspector bot initialized & polling as @${me.username} (ID: ${me.id})`);
   return inspectorBotInfo;
 }
@@ -23927,8 +23927,8 @@ Sitemap: ${domain}/sitemap.xml
 
       
 
-  console.log('[REGISTER ROUTES] Calling initBot()...');
-  await initBot().catch(err => console.error("Initial bot setup failed:", err));
+  console.log('[REGISTER ROUTES] Scheduling initBot() in background...');
+  void initBot().catch(err => console.error("Initial bot setup failed:", err));
   if (process.env.DISABLE_BOT_POLLING !== "true") {
     initAdminBotController().catch(err => console.error("Admin bot setup failed:", err));
   } else {
