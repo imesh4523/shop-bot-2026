@@ -1060,11 +1060,34 @@ export default function GeminiPage() {
                   partnerKeys.find((k) => k.label && k.label.trim())?.label?.trim() ||
                   "";
                 if (!prevLabel) return null;
+                const computeNextLabel = (raw: string) => {
+                  const m = raw.match(/^(.*?)(\d+)([^\d]*)$/);
+                  if (!m) return `${raw} 2`;
+                  const [, prefix, digits, suffix] = m;
+                  const nextNum = String(Number(digits) + 1).padStart(digits.length, "0");
+                  return `${prefix}${nextNum}${suffix}`;
+                };
+                const nextLabel = computeNextLabel(prevLabel);
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/25 text-[11px] text-white/75">
-                    <span className="text-white/45">Prev Label:</span>
-                    <b className="font-mono text-purple-200">{prevLabel}</b>
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/25 text-[11px] text-white/75">
+                      <span className="text-white/45">Prev Label:</span>
+                      <b className="font-mono text-purple-200">{prevLabel}</b>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClientNameInput(nextLabel);
+                        toast({ title: "Client Label Set", description: `Auto-filled next label: ${nextLabel}` });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 active:scale-95 transition text-[11px] text-emerald-200 cursor-pointer"
+                      title={`Click to auto-fill Client Label as "${nextLabel}"`}
+                    >
+                      <Plus className="w-3 h-3 shrink-0" />
+                      <span className="text-emerald-200/80">Next:</span>
+                      <b className="font-mono text-white">{nextLabel}</b>
+                    </button>
+                  </>
                 );
               })()}
             </div>
