@@ -266,7 +266,7 @@ function translateTree(root = document) {
 
 /* message codes from our API -> translation keys */
 const MSG = {
-  key_ok: 'srv_key_ok', no_credit: 'k_no_credit', key_missing: 'k_invalid_sub', key_disabled: 'k_disabled',
+  key_ok: 'srv_key_ok', no_credit: 'k_no_credit', key_missing: 'k_invalid_sub', key_disabled: 'k_disabled', key_frozen: 'k_frozen',
   task_missing: 'k_not_found', n_tasks: 'srv_n_tasks', login_failed: 'srv_login_failed',
   twofa_bad: 'srv_2fa_bad', acct_disabled: 'srv_acct_disabled', has_sub: 'srv_has_sub', payment: 'srv_payment',
   family: 'srv_family', region: 'srv_region', needs_verify: 'k_needs_verify', rejected: 'srv_rejected', temp: 'srv_temp',
@@ -1392,10 +1392,91 @@ function initRedeem() {
 
 function normCard(r) {
   return {
-    known: !!r.exists, active: r.active !== false,
+    known: !!r.exists, active: r.active !== false, frozen: !!r.frozen,
+    freezeReason: r.freeze_reason || null, timer: r.timer || null,
     remaining: String(r.credits ?? '0'), total: String(r.total ?? '0'),
     remU: Number(r.left || 0), totU: Number(r.cap || 0),
   };
+}
+function formatLinkHHMM(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  return String(hrs).padStart(2, '0') + ':' + String(mins).padStart(2, '0');
+}
+let linkTimerTick = 0;
+let expiryRecheckSent = false;
+function stopLinkTimer() {
+  if (linkTimerTick) { clearInterval(linkTimerTick); linkTimerTick = 0; }
+}
+function renderLinkTimer() {
+  const pill = $('#linkTimerPill');
+  if (!pill) return;
+  const tm = state.card && state.card.timer;
+  if (!tm || (!tm.enabled && !state.card.frozen)) {
+    pill.hidden = true;
+    stopLinkTimer();
+    return;
+  }
+  const updateDisplay = () => {
+    const cur = state.card && state.card.timer;
+    if (!cur || (!cur.enabled && !(state.card && state.card.frozen))) {
+      pill.hidden = true; stopLinkTimer(); return;
+    }
+    const frozen = !!(cur.frozen || (state.card && state.card.frozen));
+    const paused = !!(cur.paused && !frozen);
+    let remSec = cur.remaining_seconds == null ? 0 : Number(cur.remaining_seconds);
+    if (cur.enabled && !paused && !frozen && cur.sync_at) {
+      const passed = Math.max(0, Math.floor((Date.now() - Number(cur.sync_at)) / 1000));
+      remSec = Math.max(0, remSec - passed);
+    }
+    pill.hidden = false;
+    pill.classList.toggle('is-frozen', frozen);
+    pill.classList.toggle('is-paused', paused);
+    const lblEl = $('#linkTimerLabel'), valEl = $('#linkTimerValue');
+    if (lblEl) {
+      const k = frozen ? 'timer_frozen' : paused ? 'timer_paused' : 'timer_valid';
+      lblEl.setAttribute('data-i18n', k);
+      lblEl.textContent = t(k);
+    }
+    if (valEl) {
+      valEl.textContent = cur.enabled ? formatLinkHHMM(remSec) : (frozen ? 'FROZEN' : '--:--');
+    }
+    if (cur.enabled && remSec <= 0 && !paused && !frozen && !expiryRecheckSent && state.key) {
+      expiryRecheckSent = true;
+      verifyCard({ quiet: true });
+    }
+  };
+  expiryRecheckSent = false;
+  updateDisplay();
+  stopLinkTimer();
+  if (tm.enabled && !tm.paused && !tm.frozen && !(state.card && state.card.frozen)) {
+    linkTimerTick = setInterval(() => { if (!document.hidden) updateDisplay(); }, 1000);
+  }
+}
+const DEFAULT_PHS = { acEmail: 'example@gmail.com', acPass: '••••••••', acCode1: '12345678', acCode2: '87654321' };
+function syncFreezeLock() {
+  const isFrozen = !!(state.card && state.card.frozen);
+  const form = $('#redeemForm');
+  if (form) form.classList.toggle('is-frozen', isFrozen);
+  CRED_IDS.forEach(id => {
+    const el = $('#' + id);
+    if (!el) return;
+    el.disabled = isFrozen;
+    el.readOnly = isFrozen;
+    if (isFrozen) {
+      el.value = '';
+      el.placeholder = t('k_frozen_input');
+    } else if (DEFAULT_PHS[id]) {
+      el.placeholder = DEFAULT_PHS[id];
+    }
+  });
+  $$('#redeemForm .reveal-btn[data-reveal]').forEach(b => { b.disabled = isFrozen; });
+  const sub = $('#submitBtn');
+  if (sub) {
+    sub.disabled = isFrozen || state.submitting;
+    if (isFrozen) sub.title = t('k_frozen_sub');
+  }
 }
 function unbindKey() {
   state.key = ''; state.card = null;
@@ -1404,6 +1485,8 @@ function unbindKey() {
   ls.del(KEY_LS);
   $('.keyrow').classList.remove('verified');
   $('#balanceWrap').hidden = true;
+  syncFreezeLock();
+  renderLinkTimer();
   stopLive();
   $('#taskList').replaceChildren();
   liveCache.clear();
@@ -1446,10 +1529,13 @@ async function verifyCard({ quiet = false, restoring = false } = {}) {
       else ls.del('gem_key');
       $('.keyrow').classList.add('verified');
       renderBalance(!prev || changed);
+      syncFreezeLock();
+      renderLinkTimer();
       updateEstimate();
       if (changed) { $('#taskList').replaceChildren(); liveCache.clear(); live.lastList = 0; live.failAt = 0; live.refund = false; }
       startLive();
       rerenderTasks();                                   // "Try again" depends on this key's credit
+      if (c.frozen) { if (!restoring) toast('err', t('k_frozen'), t('k_frozen_sub')); return false; }
       if (!c.active) { if (!restoring) toast('err', t('k_disabled')); return false; }
       if (c.remU <= 0) { if (!quiet) toast('info', t('k_no_credit'), t('k_no_credit_sub')); return true; }
       if (!quiet) buzz(18);                              // no toast: the balance box under the key shows the result
@@ -1486,7 +1572,11 @@ function countUp(el, to) {
 }
 function renderBalance(animate) {
   const c = state.card; if (!c) return;
-  const status = !c.active ? ['bad', t('k_disabled')] : (c.remU <= 0 ? ['warn', t('k_no_credit')] : ['good', t('k_active')]);
+  const status = c.frozen
+    ? ['bad', t('k_frozen')]
+    : !c.active
+      ? ['bad', t('k_disabled')]
+      : (c.remU <= 0 ? ['warn', t('k_no_credit')] : ['good', t('k_active')]);
   const left = mk('b', { id: 'credLeft', text: c.remaining });
   $('#balance').replaceChildren(
     mk('span', { class: 'good' }, t('k_remaining') + ' ', left),
@@ -1685,6 +1775,7 @@ async function submitTasks() {
   try {
     await withBusy(btn, t('k_submitting'), async () => {
       if (!state.card || normKey(cdk.value) !== state.key) { if (!(await verifyCard({ quiet: true }))) return; }
+      if (state.card.frozen) { syncFreezeLock(); toast('err', t('k_frozen'), t('k_frozen_sub')); return; }
       if (!state.card.active) { toast('err', t('k_disabled')); return; }
       if (state.card.remU <= 0) {
         // 4 Dec (owner: "it said used up, later the same key worked"): the page's copy of the balance can be behind -
@@ -1716,6 +1807,7 @@ async function sendOrder(key, payload, base, busyTry = 0) {
   let r;
   try { r = await api.submit(key, payload); }
   catch (e) {
+    if (e.code === 'key_frozen') { syncFreezeLock(); refreshBalance(); toast('err', t('k_frozen'), t('k_frozen_sub')); return 'fail'; }
     if (e.code === 'no_credit') { noCreditModal(); return 'fail'; }
     if (e.code === 'key_settling') { keySettling(); return 'fail'; }
     if (e.code === 'in_progress' || e.code === 'dup_account') {
@@ -1957,7 +2049,16 @@ async function refreshBalance() {
   try {
     const r = await api.key(key, true);
     const c = normCard(r);
-    if (c.known) { const before = state.card && state.card.remU; state.card = c; renderBalance(false); updateEstimate(); if (before !== c.remU) rerenderTasks(); }
+    if (c.known) {
+      const before = state.card && state.card.remU;
+      const wasFrozen = !!(state.card && state.card.frozen);
+      state.card = c;
+      renderBalance(false);
+      syncFreezeLock();
+      renderLinkTimer();
+      updateEstimate();
+      if (before !== c.remU || wasFrozen !== c.frozen) rerenderTasks();
+    }
     else if (key === state.key) keyGone(r.msg && r.msg.code === 'key_merged' ? 'key_merged' : 'key_missing');
   } catch (e) {
     if (e instanceof ApiError && (e.code === 'key_merged' || e.code === 'key_missing') && key === state.key) keyGone(e.code);

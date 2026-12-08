@@ -16,6 +16,8 @@ import { encryptSensitive, decryptSensitive, isEncrypted } from "./crypto-vault"
 import { sendAdminPushNotification } from "./push-notifications";
 
 const DEFAULT_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
+const DEFAULT_LINK_IDLE_LIMIT_SECONDS = 48 * 3600; // 48 hours idle validity window
+const ACTIVE_TASK_STATUSES = ["pending", "running", "queued", "unknown"];
 const GEMINI_PEPPER =
   process.env.MASTER_ENCRYPTION_KEY ||
   process.env.SESSION_SECRET ||
@@ -394,6 +396,13 @@ export class GeminiService {
           performed_by TEXT NOT NULL DEFAULT 'admin',
           created_at TIMESTAMP DEFAULT NOW()
         );
+
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS freeze_reason TEXT;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS frozen_at TIMESTAMP;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_limit_seconds INTEGER;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_elapsed_seconds INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_clock_started_at TIMESTAMP;
       `);
       this.tablesEnsured = true;
     } catch (err: any) {
@@ -708,10 +717,11 @@ export class GeminiService {
     activeTaskPollInFlight = (async () => {
       try {
         await this.ensureTables();
+        await this.reconcileExpiredLinks().catch(() => {});
         const activeRows = await db
           .select()
           .from(geminiTasks)
-          .where(inArray(geminiTasks.status, ["pending", "running", "queued", "unknown"]))
+          .where(inArray(geminiTasks.status, ACTIVE_TASK_STATUSES))
           .orderBy(desc(geminiTasks.id))
           .limit(50);
         const syncable = activeRows.filter((r) => !!r.upstreamTaskId);
@@ -1092,12 +1102,218 @@ export class GeminiService {
     return inserted;
   }
 
+  private static async getLatestTasksMap(column: "client_link_id" | "partner_key_id"): Promise<Map<number, any>> {
+    const colSql = column === "client_link_id" ? "client_link_id" : "partner_key_id";
+    const res = await pool.query(
+      `SELECT DISTINCT ON (${colSql})
+         id, public_id, upstream_task_id, partner_key_id, client_link_id, email,
+         status, status_text, error_code, message, refunded, queue_position, queue_total, created_at, updated_at
+       FROM gemini_tasks
+       WHERE ${colSql} IS NOT NULL
+       ORDER BY ${colSql}, id DESC`,
+    );
+    const map = new Map<number, any>();
+    for (const r of res.rows) {
+      const key = Number(r[colSql]);
+      if (key > 0) {
+        map.set(key, {
+          publicId: r.public_id,
+          upstreamTaskId: r.upstream_task_id,
+          email: r.email,
+          status: r.status,
+          statusText: r.status_text,
+          errorCode: r.error_code,
+          message: r.message,
+          refunded: !!r.refunded,
+          queuePosition: r.queue_position,
+          queueTotal: r.queue_total,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        });
+      }
+    }
+    return map;
+  }
+
+  private static async getActiveTaskLinkIdSet(): Promise<Set<number>> {
+    const res = await pool.query(
+      `SELECT DISTINCT client_link_id FROM gemini_tasks
+       WHERE client_link_id IS NOT NULL AND status IN ('pending', 'running', 'queued', 'unknown')`,
+    );
+    const set = new Set<number>();
+    for (const r of res.rows) {
+      if (r.client_link_id) set.add(Number(r.client_link_id));
+    }
+    return set;
+  }
+
+  private static async isLinkOrderActive(linkId: number): Promise<boolean> {
+    const res = await pool.query(
+      `SELECT 1 FROM gemini_tasks WHERE client_link_id = $1 AND status IN ('pending', 'running', 'queued', 'unknown') LIMIT 1`,
+      [linkId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  private static computeLinkTimerSnapshot(link: GeminiClientLinkRow, isOrderActive: boolean) {
+    const hasTimer = link.idleLimitSeconds !== null && link.idleLimitSeconds !== undefined && link.idleLimitSeconds > 0;
+    if (!hasTimer) {
+      return {
+        enabled: false,
+        paused: isOrderActive,
+        frozen: !!link.isFrozen,
+        freeze_reason: link.freezeReason || null,
+        limit_seconds: null as number | null,
+        elapsed_seconds: 0,
+        remaining_seconds: null as number | null,
+        sync_at: Date.now(),
+      };
+    }
+
+    const limitSec = Number(link.idleLimitSeconds);
+    const baseElapsed = Math.max(0, Number(link.idleElapsedSeconds || 0));
+    const canTick =
+      !isOrderActive &&
+      !link.isFrozen &&
+      link.status === "active" &&
+      link.usedUses < link.maxUses &&
+      !!link.idleClockStartedAt;
+
+    const liveDelta = canTick
+      ? Math.max(0, Math.floor((Date.now() - new Date(link.idleClockStartedAt!).getTime()) / 1000))
+      : 0;
+    const elapsed = Math.min(limitSec, baseElapsed + liveDelta);
+    const remaining = Math.max(0, limitSec - elapsed);
+
+    return {
+      enabled: true,
+      paused: isOrderActive && !link.isFrozen,
+      frozen: !!link.isFrozen,
+      freeze_reason: link.freezeReason || null,
+      limit_seconds: limitSec,
+      elapsed_seconds: elapsed,
+      remaining_seconds: remaining,
+      sync_at: Date.now(),
+    };
+  }
+
+  private static async pauseLinkIdleClock(linkId: number): Promise<void> {
+    await pool.query(
+      `UPDATE gemini_client_links
+       SET idle_elapsed_seconds = CASE
+             WHEN idle_clock_started_at IS NOT NULL THEN
+               LEAST(
+                 COALESCE(idle_limit_seconds, 2147483647),
+                 idle_elapsed_seconds + GREATEST(0, EXTRACT(EPOCH FROM (NOW() - idle_clock_started_at))::int)
+               )
+             ELSE idle_elapsed_seconds
+           END,
+           idle_clock_started_at = NULL,
+           updated_at = NOW()
+       WHERE id = $1 AND idle_clock_started_at IS NOT NULL`,
+      [linkId],
+    );
+  }
+
+  private static async resumeLinkIdleClockIfIdle(linkId: number): Promise<void> {
+    const active = await this.isLinkOrderActive(linkId);
+    if (active) return;
+    const [link] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, linkId)).limit(1);
+    if (!link || link.idleLimitSeconds === null || link.idleLimitSeconds <= 0) return;
+    if (link.isFrozen || link.status !== "active" || link.usedUses >= link.maxUses) return;
+
+    if (link.idleElapsedSeconds >= link.idleLimitSeconds) {
+      await db
+        .update(geminiClientLinks)
+        .set({
+          isFrozen: true,
+          freezeReason: "expired",
+          frozenAt: new Date(),
+          idleElapsedSeconds: link.idleLimitSeconds,
+          idleClockStartedAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(geminiClientLinks.id, linkId));
+      return;
+    }
+
+    if (!link.idleClockStartedAt) {
+      await db
+        .update(geminiClientLinks)
+        .set({ idleClockStartedAt: new Date(), updatedAt: new Date() })
+        .where(eq(geminiClientLinks.id, linkId));
+    }
+  }
+
+  private static async syncLinkFreezeAndExpiry(linkId: number): Promise<GeminiClientLinkRow | null> {
+    const [link] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, linkId)).limit(1);
+    if (!link) return null;
+    if (link.idleLimitSeconds === null || link.idleLimitSeconds <= 0) return link;
+
+    const isOrderActive = await this.isLinkOrderActive(link.id);
+    if (isOrderActive) {
+      if (link.idleClockStartedAt) {
+        await this.pauseLinkIdleClock(link.id);
+        const [refreshed] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, link.id)).limit(1);
+        return refreshed || link;
+      }
+      return link;
+    }
+
+    const snap = this.computeLinkTimerSnapshot(link, false);
+    if (!link.isFrozen && link.status === "active" && link.usedUses < link.maxUses && snap.remaining_seconds === 0) {
+      const [frozen] = await db
+        .update(geminiClientLinks)
+        .set({
+          isFrozen: true,
+          freezeReason: "expired",
+          frozenAt: new Date(),
+          idleElapsedSeconds: link.idleLimitSeconds,
+          idleClockStartedAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(geminiClientLinks.id, link.id))
+        .returning();
+      return frozen || link;
+    }
+
+    if (!link.isFrozen && link.status === "active" && link.usedUses < link.maxUses && !link.idleClockStartedAt && (snap.remaining_seconds ?? 0) > 0) {
+      const [resumed] = await db
+        .update(geminiClientLinks)
+        .set({ idleClockStartedAt: new Date(), updatedAt: new Date() })
+        .where(eq(geminiClientLinks.id, link.id))
+        .returning();
+      return resumed || link;
+    }
+
+    return link;
+  }
+
+  public static async reconcileExpiredLinks(): Promise<void> {
+    const candidates = await pool.query(
+      `SELECT id FROM gemini_client_links
+       WHERE is_frozen = FALSE
+         AND status = 'active'
+         AND used_uses < max_uses
+         AND idle_limit_seconds IS NOT NULL
+         AND idle_clock_started_at IS NOT NULL
+         AND (idle_elapsed_seconds + GREATEST(0, EXTRACT(EPOCH FROM (NOW() - idle_clock_started_at))::int)) >= idle_limit_seconds
+       LIMIT 100`,
+    );
+    for (const r of candidates.rows) {
+      await this.syncLinkFreezeAndExpiry(Number(r.id)).catch(() => {});
+    }
+  }
+
   public static async listPartnerKeys(): Promise<
-    Array<Omit<GeminiPartnerKeyRow, "partnerCdkEncrypted"> & { linkCount: number }>
+    Array<Omit<GeminiPartnerKeyRow, "partnerCdkEncrypted"> & { linkCount: number; latestTask: any | null }>
   > {
     await this.ensureTables();
-    const rows = await db.select().from(geminiPartnerKeys).orderBy(desc(geminiPartnerKeys.createdAt));
-    const links = await db.select().from(geminiClientLinks);
+    const [rows, links, latestTaskMap] = await Promise.all([
+      db.select().from(geminiPartnerKeys).orderBy(desc(geminiPartnerKeys.createdAt)),
+      db.select().from(geminiClientLinks),
+      this.getLatestTasksMap("partner_key_id"),
+    ]);
     const countMap = new Map<number, number>();
     for (const l of links) {
       countMap.set(l.partnerKeyId, (countMap.get(l.partnerKeyId) || 0) + 1);
@@ -1105,6 +1321,7 @@ export class GeminiService {
     return rows.map(({ partnerCdkEncrypted: _enc, ...rest }) => ({
       ...rest,
       linkCount: countMap.get(rest.id) || 0,
+      latestTask: latestTaskMap.get(rest.id) || null,
     }));
   }
 
@@ -1416,6 +1633,10 @@ export class GeminiService {
         maxUses,
         usedUses: 0,
         status: "active",
+        isFrozen: false,
+        idleLimitSeconds: DEFAULT_LINK_IDLE_LIMIT_SECONDS,
+        idleElapsedSeconds: 0,
+        idleClockStartedAt: new Date(),
         notes: input.notes?.trim() || null,
       })
       .returning();
@@ -1426,8 +1647,13 @@ export class GeminiService {
 
   public static async listClientLinks(): Promise<any[]> {
     await this.ensureTables();
-    const links = await db.select().from(geminiClientLinks).orderBy(desc(geminiClientLinks.createdAt));
-    const pKeys = await db.select().from(geminiPartnerKeys);
+    await this.reconcileExpiredLinks().catch(() => {});
+    const [links, pKeys, latestTaskMap, activeLinkIds] = await Promise.all([
+      db.select().from(geminiClientLinks).orderBy(desc(geminiClientLinks.createdAt)),
+      db.select().from(geminiPartnerKeys),
+      this.getLatestTasksMap("client_link_id"),
+      this.getActiveTaskLinkIdSet(),
+    ]);
     const pMap = new Map<number, Omit<GeminiPartnerKeyRow, "partnerCdkEncrypted">>();
     for (const p of pKeys) {
       const { partnerCdkEncrypted: _enc, ...rest } = p;
@@ -1436,6 +1662,8 @@ export class GeminiService {
     return links.map((l) => ({
       ...l,
       partnerKey: pMap.get(l.partnerKeyId) || null,
+      latestTask: latestTaskMap.get(l.id) || null,
+      timer: this.computeLinkTimerSnapshot(l, activeLinkIds.has(l.id)),
     }));
   }
 
@@ -1503,6 +1731,52 @@ export class GeminiService {
       .returning();
 
     return { link: updated, cancelledTasks };
+  }
+
+  public static async freezeClientLink(id: number, reason = "manual"): Promise<GeminiClientLinkRow> {
+    await this.ensureTables();
+    const [existing] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, id)).limit(1);
+    if (!existing) throw new Error("Client link not found");
+
+    await this.pauseLinkIdleClock(id);
+    const [updated] = await db
+      .update(geminiClientLinks)
+      .set({
+        isFrozen: true,
+        freezeReason: reason,
+        frozenAt: new Date(),
+        idleClockStartedAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(geminiClientLinks.id, id))
+      .returning();
+    return updated;
+  }
+
+  public static async unfreezeClientLink(id: number): Promise<GeminiClientLinkRow> {
+    await this.ensureTables();
+    const [existing] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, id)).limit(1);
+    if (!existing) throw new Error("Client link not found");
+
+    const hasTimer = existing.idleLimitSeconds !== null && existing.idleLimitSeconds > 0;
+    const isExpired = hasTimer && (existing.idleElapsedSeconds >= existing.idleLimitSeconds! || existing.freezeReason === "expired");
+    const active = await this.isLinkOrderActive(id);
+    const nextElapsed = isExpired ? 0 : existing.idleElapsedSeconds;
+    const shouldTick = hasTimer && !active && existing.status === "active" && existing.usedUses < existing.maxUses;
+
+    const [updated] = await db
+      .update(geminiClientLinks)
+      .set({
+        isFrozen: false,
+        freezeReason: null,
+        frozenAt: null,
+        idleElapsedSeconds: nextElapsed,
+        idleClockStartedAt: shouldTick ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(geminiClientLinks.id, id))
+      .returning();
+    return updated;
   }
 
   public static async deleteClientLink(id: number): Promise<void> {
@@ -1601,11 +1875,13 @@ export class GeminiService {
       let link = resolved.clientLinkRow;
       if (link.status === "revoked") return { exists: false };
 
-      // Self-heal: any failed or cancelled task on this link must release its quota slot & reactivate the link
+      // Self-heal: refund any failed/cancelled tasks, then check 48h pause-aware expiry/freeze state
       await this.reconcileClientLinkRefunds(link.id);
-      const [freshLink] = await db.select().from(geminiClientLinks).where(eq(geminiClientLinks.id, link.id)).limit(1);
-      if (freshLink) link = freshLink;
+      const syncedLink = await this.syncLinkFreezeAndExpiry(link.id);
+      if (syncedLink) link = syncedLink;
 
+      const activeOrder = await this.isLinkOrderActive(link.id);
+      const timer = this.computeLinkTimerSnapshot(link, activeOrder);
       let partnerRemaining = resolved.partnerKeyRow.remainingUses;
       let partnerStatus = resolved.partnerKeyRow.status;
       let syncedNow = false;
@@ -1627,22 +1903,38 @@ export class GeminiService {
           .where(eq(geminiPartnerKeys.id, resolved.partnerKeyRow.id));
       } catch (err: any) {
         if (err instanceof UpstreamApiError && (err.status === 401 || err.status === 403)) {
-          return { exists: true, active: false, credits: 0, total: link.maxUses, left: 0, cap: link.maxUses };
+          const isFrozenFallback = Boolean(link.isFrozen);
+          return {
+            exists: true,
+            active: false,
+            frozen: isFrozenFallback,
+            freeze_reason: link.freezeReason || null,
+            timer,
+            credits: 0,
+            total: link.maxUses,
+            left: 0,
+            cap: link.maxUses,
+            msg: isFrozenFallback ? { code: "key_frozen" } : undefined,
+          };
         }
       }
-
       const linkRemaining = Math.max(0, link.maxUses - link.usedUses);
       const pendingInitialSync = !syncedNow && resolved.partnerKeyRow.lastCheckedAt === null;
       const effectiveLeft = pendingInitialSync ? linkRemaining : Math.max(0, Math.min(linkRemaining, partnerRemaining));
-      const isActive = link.status === "active" && partnerStatus !== "disabled";
+      const isFrozen = Boolean(link.isFrozen);
+      const isActive = !isFrozen && link.status === "active" && partnerStatus !== "disabled";
 
       return {
         exists: true,
         active: isActive,
+        frozen: isFrozen,
+        freeze_reason: link.freezeReason || null,
+        timer,
         credits: effectiveLeft,
         total: link.maxUses,
         left: effectiveLeft,
         cap: link.maxUses,
+        msg: isFrozen ? { code: "key_frozen" } : undefined,
       };
     }
 
@@ -1708,7 +2000,7 @@ export class GeminiService {
        SET used_uses = used_uses + 1,
            status = CASE WHEN used_uses + 1 >= max_uses THEN 'exhausted' ELSE status END,
            updated_at = NOW()
-       WHERE id = $1 AND status = 'active' AND used_uses < max_uses
+       WHERE id = $1 AND status = 'active' AND is_frozen = FALSE AND used_uses < max_uses
        RETURNING id`,
       [linkId],
     );
@@ -1724,6 +2016,7 @@ export class GeminiService {
        WHERE id = $1`,
       [linkId],
     );
+    await this.resumeLinkIdleClockIfIdle(linkId).catch(() => {});
   }
 
   private static async markTaskRefundedIfEligible(task: GeminiTaskRow): Promise<void> {
@@ -1738,7 +2031,7 @@ export class GeminiService {
   }
 
   /**
-   * Ensures any failed or cancelled task refunds its client link quota slot and invalidates cached balance.
+   * Ensures any failed or cancelled task refunds its client link quota slot, manages idle clock state, and clears cache.
    */
   private static async applyTerminalRefundIfFailedOrCancelled(
     updated: GeminiTaskRow,
@@ -1746,9 +2039,18 @@ export class GeminiService {
     partnerCdk?: string | null,
   ): Promise<void> {
     const st = String(updated.status || "").toLowerCase();
+    if (st === "success") {
+      if (updated.clientLinkId) {
+        await this.pauseLinkIdleClock(updated.clientLinkId).catch(() => {});
+      }
+      return;
+    }
     if (st === "failed" || st === "cancelled" || Boolean(upstreamRefunded)) {
       await this.markTaskRefundedIfEligible(updated);
       updated.refunded = true;
+      if (updated.clientLinkId) {
+        await this.resumeLinkIdleClockIfIdle(updated.clientLinkId).catch(() => {});
+      }
       if (partnerCdk) {
         cachedBalanceMap.delete(hashGeminiKey(partnerCdk));
       }
@@ -1819,17 +2121,22 @@ export class GeminiService {
       });
     }
 
-    // Reserve credit on client link atomically
+    // Reserve credit on client link atomically (strictly blocks paused, revoked, frozen, and expired links)
     let reservedLinkId: number | null = null;
     if (resolved.kind === "client_link" && resolved.clientLinkRow) {
-      if (resolved.clientLinkRow.status === "paused" || resolved.clientLinkRow.status === "revoked") {
+      const freshLink = (await this.syncLinkFreezeAndExpiry(resolved.clientLinkRow.id)) || resolved.clientLinkRow;
+      if (freshLink.status === "paused" || freshLink.status === "revoked") {
         throw new UpstreamApiError(403, "key_disabled", "This activation link is disabled.");
       }
-      const ok = await this.reserveClientLinkUse(resolved.clientLinkRow.id);
+      if (freshLink.isFrozen) {
+        throw new UpstreamApiError(403, "key_frozen", "This activation link is frozen and cannot accept submissions.");
+      }
+      const ok = await this.reserveClientLinkUse(freshLink.id);
       if (!ok) {
         throw new UpstreamApiError(409, "no_credit", "No remaining activations on this link.");
       }
-      reservedLinkId = resolved.clientLinkRow.id;
+      reservedLinkId = freshLink.id;
+      await this.pauseLinkIdleClock(reservedLinkId).catch(() => {});
     }
 
     const idempotencyKey = crypto.randomUUID();
@@ -2375,8 +2682,13 @@ export class GeminiService {
         continue;
       }
       if (resolved.clientLinkRow) {
-        if (resolved.clientLinkRow.status === "paused" || resolved.clientLinkRow.status === "revoked") {
+        const freshLink = (await this.syncLinkFreezeAndExpiry(resolved.clientLinkRow.id)) || resolved.clientLinkRow;
+        if (freshLink.status === "paused" || freshLink.status === "revoked") {
           badRows.push({ line, code: "key_disabled" });
+          continue;
+        }
+        if (freshLink.isFrozen) {
+          badRows.push({ line, code: "key_frozen" });
           continue;
         }
       }
@@ -2417,6 +2729,7 @@ export class GeminiService {
           });
         }
         reservedLinkIds.push(rr.resolved.clientLinkRow.id);
+        await this.pauseLinkIdleClock(rr.resolved.clientLinkRow.id).catch(() => {});
       }
     }
 

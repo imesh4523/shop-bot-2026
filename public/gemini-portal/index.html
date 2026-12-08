@@ -18,7 +18,7 @@
 <link rel="preload" href="/gemini-portal/fonts/JetBrainsMono-latin.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="/gemini-portal/fonts/Inter-vietnamese.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="/gemini-portal/fonts.css?v=057f33c667" />
-<link rel="stylesheet" href="/gemini-portal/styles.css?v=4183ce07d5" />
+<link rel="stylesheet" href="/gemini-portal/styles.css?v=dcc9317cd9" />
 </head>
 <body>
 
@@ -178,6 +178,11 @@
       <div class="intro__pills seq s1">
         <span class="pill"><svg><use href="#i-spark" fill="url(#gemini-grad)"/></svg><span data-i18n="intro_eyebrow">6-month Pro plan · self-serve</span></span>
         <button class="pill pill--play" type="button" data-guide="0"><i class="sym sym--prep" aria-hidden="true"><svg class="sym__gw" viewBox="0 0 24 24"><use href="#sym-gw-prep"/></svg><svg class="pp__doc" viewBox="0 0 24 24"><use href="#sym-pp-doc"/></svg><svg class="pp__bar" viewBox="0 0 24 24"><use href="#sym-pp-bar"/></svg><svg class="pp__bell" viewBox="0 0 24 24"><use href="#sym-pp-bell"/></svg><svg class="pp__rg" viewBox="0 0 24 24"><use href="#sym-pp-rg"/></svg><svg class="pp__at" viewBox="0 0 24 24"><use href="#sym-pp-at"/></svg></i><span data-i18n="th_title">Prepare your Gmail</span><em data-i18n="th_len">3 min</em></button>
+        <span class="pill pill--timer" id="linkTimerPill" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span class="pill__lbl" id="linkTimerLabel" data-i18n="timer_valid">Expires in</span>
+          <em class="mono" id="linkTimerValue">48:00</em>
+        </span>
       </div>
       <h1 class="seq s2" id="headline" data-i18n-html="intro_h1_html">Redeem 6 months of <span class="grad">Gemini AI Pro</span></h1>
       <p class="seq s3" data-i18n="intro_sub">Enter your CDK and Google account below. About 5–8 minutes once it's your turn — hours if the queue is long.</p>
@@ -453,8 +458,8 @@
 <canvas id="snowCanvas" aria-hidden="true"></canvas>
 <canvas id="confetti" aria-hidden="true" hidden></canvas>
 
-<script src="/gemini-portal/i18n.js?v=3c32a67f35"></script>
-<script src="/gemini-portal/app.js?v=7aae1b63af"></script>
+<script src="/gemini-portal/i18n.js?v=31e1c96ba4"></script>
+<script src="/gemini-portal/app.js?v=8fd49466c8"></script>
 <script src="/gemini-portal/fx.js?v=6e910e41b7"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ import {
   Loader2,
   AlertTriangle,
   History as HistoryIcon,
+  Snowflake,
+  Lock,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -64,6 +66,18 @@ interface PartnerKey {
   linkCount: number;
   lastCheckedAt: string | null;
   createdAt: string;
+  latestTask?: GeminiTask | null;
+}
+
+interface LinkTimerInfo {
+  enabled: boolean;
+  paused: boolean;
+  frozen: boolean;
+  freeze_reason: string | null;
+  limit_seconds: number | null;
+  elapsed_seconds: number;
+  remaining_seconds: number | null;
+  sync_at: number;
 }
 
 interface ClientLink {
@@ -75,10 +89,15 @@ interface ClientLink {
   maxUses: number;
   usedUses: number;
   status: string;
+  isFrozen?: boolean;
+  freezeReason?: string | null;
+  frozenAt?: string | null;
+  timer?: LinkTimerInfo;
   notes: string | null;
   lastAccessedAt: string | null;
   createdAt: string;
   partnerKey: PartnerKey | null;
+  latestTask?: GeminiTask | null;
 }
 
 interface GeminiTask {
@@ -510,6 +529,28 @@ export default function GeminiPage() {
     },
   });
 
+  const toggleFreezeClientLinkMutation = useMutation({
+    mutationFn: async (args: { id: number; freeze: boolean }) => {
+      const action = args.freeze ? "freeze" : "unfreeze";
+      const res = await fetch(`/api/admin/gemini/client-links/${args.id}/${action}`, { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || `Failed to ${action} link`);
+      return { json, freeze: args.freeze };
+    },
+    onSuccess: (res) => {
+      invalidateOverview();
+      toast({
+        title: res.freeze ? "Client Link Frozen" : "Client Link Unfrozen",
+        description: res.freeze
+          ? "Key remains visible, but customer input is locked."
+          : "Customer input unlocked and timer resumed.",
+      });
+    },
+    onError: (err: any) => {
+      toast({ title: "Freeze Toggle Failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   const submitAdminTaskMutation = useMutation({
     mutationFn: async () => {
       const body: any = {
@@ -686,6 +727,89 @@ export default function GeminiPage() {
     }
   };
 
+  const formatDurationHHMM = (totalSec?: number | null) => {
+    const s = Math.max(0, Math.floor(Number(totalSec || 0)));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  };
+
+  const renderLiveTaskBadge = (task?: GeminiTask | null) => {
+    if (!task) return null;
+    const st = String(task.status || "").toLowerCase();
+    if (st === "pending" || st === "queued") {
+      const qPos = task.queuePosition
+        ? ` · Pos #${task.queuePosition}${task.queueTotal ? `/${task.queueTotal}` : ""}`
+        : "";
+      return (
+        <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/35 text-[10px]">
+          <Clock className="w-3 h-3 mr-1" /> In Queue{qPos}
+        </Badge>
+      );
+    }
+    if (st === "running") {
+      return (
+        <Badge className="bg-indigo-500/25 text-indigo-200 border-indigo-400/40 text-[10px] animate-pulse">
+          <Activity className="w-3 h-3 mr-1" /> Processing
+        </Badge>
+      );
+    }
+    if (st === "success") {
+      return (
+        <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/35 text-[10px]">
+          <CheckCircle2 className="w-3 h-3 mr-1" /> Activated
+        </Badge>
+      );
+    }
+    if (st === "failed") {
+      return (
+        <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/35 text-[10px]">
+          <AlertTriangle className="w-3 h-3 mr-1" /> Failed{task.errorCode ? ` (${task.errorCode})` : ""}
+        </Badge>
+      );
+    }
+    if (st === "cancelled") {
+      return (
+        <Badge className="bg-white/10 text-white/60 border-white/20 text-[10px]">
+          Cancelled
+        </Badge>
+      );
+    }
+    return (
+      <Badge className="bg-amber-500/20 text-amber-200 border-amber-500/30 text-[10px]">
+        {task.status}
+      </Badge>
+    );
+  };
+
+  const renderLinkStatusChips = (link: ClientLink) => {
+    const t = link.timer;
+    return (
+      <>
+        {link.isFrozen && (
+          <Badge className="bg-cyan-500/20 text-cyan-200 border-cyan-400/40 text-[10px]">
+            <Snowflake className="w-3 h-3 mr-1" /> Frozen{link.freezeReason === "expired" ? " (Expired)" : ""}
+          </Badge>
+        )}
+        {renderLiveTaskBadge(link.latestTask)}
+        {t?.enabled && (
+          <span
+            className={`text-[11px] font-mono px-2 py-0.5 rounded-full border ${
+              link.isFrozen
+                ? "bg-rose-500/10 text-rose-300 border-rose-500/30"
+                : t.paused
+                  ? "bg-sky-500/15 text-sky-200 border-sky-400/35"
+                  : "bg-purple-500/15 text-purple-200 border-purple-400/30"
+            }`}
+            title={t.paused ? "Timer paused while order is in queue/processing" : "48h remaining validity"}
+          >
+            {t.paused ? `Paused ${formatDurationHHMM(t.remaining_seconds)}` : `Valid ${formatDurationHHMM(t.remaining_seconds)}`}
+          </span>
+        )}
+      </>
+    );
+  };
+
   const renderClientLinkActions = (link: ClientLink, compact = false) => {
     const url = buildPublicPortalUrl(link.fullSlug);
     const btnCls = compact ? "h-8 px-2 text-xs" : "h-8 text-xs";
@@ -714,6 +838,29 @@ export default function GeminiPage() {
           }}
         >
           <span className="truncate">Edit Quota</span>
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className={
+            link.isFrozen
+              ? `${btnCls} border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20`
+              : `${btnCls} border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20`
+          }
+          onClick={() => toggleFreezeClientLinkMutation.mutate({ id: link.id, freeze: !link.isFrozen })}
+          disabled={toggleFreezeClientLinkMutation.isPending}
+        >
+          {link.isFrozen ? (
+            <>
+              <Lock className="w-3.5 h-3.5 mr-1 shrink-0" />
+              <span className="truncate">Unfreeze</span>
+            </>
+          ) : (
+            <>
+              <Snowflake className="w-3.5 h-3.5 mr-1 shrink-0" />
+              <span className="truncate">Freeze</span>
+            </>
+          )}
         </Button>
         {link.status === "active" ? (
           <Button
@@ -886,25 +1033,40 @@ export default function GeminiPage() {
                 </CardDescription>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 bg-black/30 p-1 rounded-xl border border-white/10 self-start">
-              <Button
-                type="button"
-                size="sm"
-                variant={genMode === "new" ? "default" : "ghost"}
-                onClick={() => setGenMode("new")}
-                className={genMode === "new" ? "bg-purple-600 text-white h-8 text-xs" : "text-white/60 h-8 text-xs"}
-              >
-                Paste Partner Key
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={genMode === "saved" ? "default" : "ghost"}
-                onClick={() => setGenMode("saved")}
-                className={genMode === "saved" ? "bg-purple-600 text-white h-8 text-xs" : "text-white/60 h-8 text-xs"}
-              >
-                Use Saved Key ({partnerKeys.length})
-              </Button>
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <div className="flex items-center gap-1.5 bg-black/30 p-1 rounded-xl border border-white/10">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={genMode === "new" ? "default" : "ghost"}
+                  onClick={() => setGenMode("new")}
+                  className={genMode === "new" ? "bg-purple-600 text-white h-8 text-xs" : "text-white/60 h-8 text-xs"}
+                >
+                  Paste Partner Key
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={genMode === "saved" ? "default" : "ghost"}
+                  onClick={() => setGenMode("saved")}
+                  className={genMode === "saved" ? "bg-purple-600 text-white h-8 text-xs" : "text-white/60 h-8 text-xs"}
+                >
+                  Use Saved Key ({partnerKeys.length})
+                </Button>
+              </div>
+              {(() => {
+                const prevLabel =
+                  (data?.clientLinks || []).find((l) => l.clientName && l.clientName.trim())?.clientName?.trim() ||
+                  partnerKeys.find((k) => k.label && k.label.trim())?.label?.trim() ||
+                  "";
+                if (!prevLabel) return null;
+                return (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/25 text-[11px] text-white/75">
+                    <span className="text-white/45">Prev Label:</span>
+                    <b className="font-mono text-purple-200">{prevLabel}</b>
+                  </span>
+                );
+              })()}
             </div>
           </div>
         </CardHeader>
@@ -1114,6 +1276,7 @@ export default function GeminiPage() {
                             <div className="flex items-start justify-between gap-2 flex-wrap">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 {statusBadge(pk.status)}
+                                {renderLiveTaskBadge(pk.latestTask)}
                                 {!pk.lastCheckedAt && (
                                   <Badge className="bg-sky-500/15 text-sky-300 border-sky-500/25 text-[10px]">
                                     Pending Sync
@@ -1203,11 +1366,25 @@ export default function GeminiPage() {
                                           <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-white/80 border border-white/10">
                                             Uses {link.usedUses}/{link.maxUses}
                                           </span>
+                                          {renderLinkStatusChips(link)}
                                         </div>
                                         <span className="text-[11px] font-mono text-white/45">
                                           {formatTimestamp(link.createdAt)}
                                         </span>
                                       </div>
+                                      {link.latestTask && (
+                                        <div className="text-[11px] text-white/65 flex flex-wrap items-center gap-x-3 gap-y-1 bg-white/[0.03] px-2.5 py-1.5 rounded-lg border border-white/10">
+                                          <span className="font-mono text-white/80">{link.latestTask.email}</span>
+                                          {link.latestTask.queuePosition ? (
+                                            <span className="text-sky-300 font-mono">
+                                              Queue #{link.latestTask.queuePosition}{link.latestTask.queueTotal ? `/${link.latestTask.queueTotal}` : ""}
+                                            </span>
+                                          ) : null}
+                                          {link.latestTask.statusText && (
+                                            <span className="text-white/45 truncate max-w-[260px]">{link.latestTask.statusText}</span>
+                                          )}
+                                        </div>
+                                      )}
 
                                       <div className="space-y-1">
                                         <div className="text-[10px] uppercase tracking-wider text-white/40">Generated Key</div>
@@ -1287,12 +1464,19 @@ export default function GeminiPage() {
                             <span className="text-xs font-mono text-white/50">
                               Uses: <b className="text-white">{link.usedUses}/{link.maxUses}</b>
                             </span>
+                            {renderLinkStatusChips(link)}
                             {link.partnerKey && (
                               <span className="text-xs font-mono text-purple-300/80">
                                 Partner: {link.partnerKey.keyMask} ({link.partnerKey.remainingUses} left)
                               </span>
                             )}
                           </div>
+                          {link.latestTask && (
+                            <div className="text-xs text-white/60 font-mono flex flex-wrap gap-3">
+                              <span>Order: {link.latestTask.email}</span>
+                              {link.latestTask.queuePosition ? <span className="text-sky-300">Queue #{link.latestTask.queuePosition}</span> : null}
+                            </div>
+                          )}
                           <div className="space-y-1">
                             <div className="text-[11px] font-mono text-purple-200/90 break-all">
                               Key: <span className="select-all">{link.accessKey}</span>

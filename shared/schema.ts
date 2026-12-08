@@ -905,6 +905,12 @@ export const geminiClientLinks = pgTable("gemini_client_links", {
   maxUses: integer("max_uses").notNull().default(1),
   usedUses: integer("used_uses").notNull().default(0),
   status: text("status").notNull().default("active"), // active, paused, exhausted, revoked
+  isFrozen: boolean("is_frozen").notNull().default(false),
+  freezeReason: text("freeze_reason"), // manual | expired | null
+  frozenAt: timestamp("frozen_at"),
+  idleLimitSeconds: integer("idle_limit_seconds"), // e.g. 172800 (48h) for links created with countdown timer
+  idleElapsedSeconds: integer("idle_elapsed_seconds").notNull().default(0),
+  idleClockStartedAt: timestamp("idle_clock_started_at"),
   notes: text("notes"),
   lastAccessedAt: timestamp("last_accessed_at"),
   createdAt: timestamp("created_at").defaultNow(),

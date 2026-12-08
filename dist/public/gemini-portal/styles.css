@@ -1026,12 +1026,25 @@ html, body { overflow-x: clip; }
    (the guide itself is styled in guide.css, loaded on first use)
    ========================================================================= */
 .intro__pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pill--play {
-  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--fg); cursor: pointer; padding: 0 12px 0 5px;
+.pill[hidden] { display: none !important; }
+.pill--play, .pill--timer {
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--fg); padding: 0 12px 0 9px;
   background: linear-gradient(var(--panel), var(--panel)) padding-box, var(--grad) border-box; border: 1px solid transparent;
+}
+.pill--play {
+  cursor: pointer; padding: 0 12px 0 5px;
   transition: transform .25s var(--spring), box-shadow .3s;
 }
-.pill--play em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--fg-3); padding-left: 7px; border-left: 1px solid var(--line-2); }
+.pill--play em, .pill--timer em { font-style: normal; font-weight: 600; font-size: 11.5px; color: var(--sky); padding-left: 7px; border-left: 1px solid var(--line-2); }
+.pill--play em { font-weight: 500; color: var(--fg-3); }
+.pill--timer > svg { color: var(--sky); width: 13px; height: 13px; flex: none; }
+.pill--timer.is-paused { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(120deg, rgba(56,189,248,.6), rgba(99,102,241,.5)) border-box; }
+.pill--timer.is-paused > svg, .pill--timer.is-paused em { color: #7dd3fc; }
+.pill--timer.is-frozen { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(120deg, rgba(255,107,129,.75), rgba(242,184,75,.55)) border-box; }
+.pill--timer.is-frozen > svg, .pill--timer.is-frozen em { color: var(--bad); }
+.panel.is-frozen .grid2 input:disabled,
+.panel.is-frozen #faField input:disabled { opacity: .52; cursor: not-allowed; filter: grayscale(.35); }
+.panel.is-frozen #submitBtn:disabled { opacity: .48; cursor: not-allowed; filter: grayscale(.35); pointer-events: none; }
 .pill--play:active { transform: scale(.96); }
 @media (hover: hover) { .pill--play:hover { transform: translateY(-1px); box-shadow: 0 10px 24px -12px rgba(107, 120, 255, .8); } }
 

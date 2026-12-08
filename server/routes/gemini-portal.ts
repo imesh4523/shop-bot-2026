@@ -35,6 +35,7 @@ function sendPortalError(res: Response, err: unknown) {
     const passthrough = new Set([
       "key_missing",
       "key_disabled",
+      "key_frozen",
       "no_credit",
       "in_progress",
       "dup_account",
@@ -575,6 +576,24 @@ export function registerGeminiRoutes(
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(400).json({ message: err?.message || "Failed to cancel client link" });
+    }
+  });
+
+  app.post("/api/admin/gemini/client-links/:id/freeze", isAuth, async (req, res) => {
+    try {
+      const link = await GeminiService.freezeClientLink(Number(req.params.id), "manual");
+      res.json({ success: true, link });
+    } catch (err: any) {
+      res.status(400).json({ message: err?.message || "Failed to freeze client link" });
+    }
+  });
+
+  app.post("/api/admin/gemini/client-links/:id/unfreeze", isAuth, async (req, res) => {
+    try {
+      const link = await GeminiService.unfreezeClientLink(Number(req.params.id));
+      res.json({ success: true, link });
+    } catch (err: any) {
+      res.status(400).json({ message: err?.message || "Failed to unfreeze client link" });
     }
   });
 
