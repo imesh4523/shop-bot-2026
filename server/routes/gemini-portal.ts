@@ -13,6 +13,7 @@ import {
   mapUpstreamErrorCode,
   normalizeKeyInput,
   normalizeBackupCode,
+  areValidBackupCodePair,
   isValidPortalEmail,
   hashGeminiKey,
 } from "../gemini-service";
@@ -210,7 +211,7 @@ export function registerGeminiRoutes(
           ? req.body.codes
           : [];
       const codes = rawCodes.map((c: any) => normalizeBackupCode(c));
-      if (codes.length < 2 || !/^\d{8}$/.test(codes[0]) || !/^\d{8}$/.test(codes[1]) || codes[0] === codes[1]) {
+      if (!areValidBackupCodePair(codes)) {
         return res.status(400).json({ error: "backup_bad", msg: { code: "backup_bad" } });
       }
 

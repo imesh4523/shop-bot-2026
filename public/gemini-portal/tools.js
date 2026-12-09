@@ -758,7 +758,17 @@
       return String((cp - st) % 10);
     });
   }
-  var CODE8 = function (v) { return /^\d{8}$/.test(asciiDigits(v).replace(/[\s-]+/g, '')); };
+  var DUMMY_BACKUP_CODES = new Set(['12341234', '12344321', '11223344', '44332211', '00001111', '11112222']);
+  var isDummyBackupCode = function (c) {
+    if (!/^\d{8}$/.test(c)) return false;
+    if ('0123456789'.indexOf(c) !== -1 || '9876543210'.indexOf(c) !== -1) return true;
+    if (/^(\d)\1{7}$/.test(c)) return true;
+    return DUMMY_BACKUP_CODES.has(c);
+  };
+  var CODE8 = function (v) {
+    var c = asciiDigits(v).replace(/[\s-]+/g, '');
+    return /^\d{8}$/.test(c) && !isDummyBackupCode(c);
+  };
   var DIGITS_ONLY = /^[\d\s,;\/.\-]+$/;   // (tested on asciiDigits of the part)
   /* codesUI: the Bulk switch "Use backup codes instead" is on (a lone 6-digit code then reads as a backup-code
      problem, not as "a one-time code instead of the key") */
@@ -790,7 +800,10 @@
         if (!EMAIL_RE.test(r.email)) { r.err = 'acc_email'; r.email = ''; }
         else if (!r.password) r.err = 'acc_pass';
         else if (r.password.length > 200) r.err = 'acc_pass_long';
-        else if (!r.codes || r.codes[0] === r.codes[1]) { r.err = 'backup_bad'; r.codes = null; }
+        else if (!r.codes || r.codes[0] === r.codes[1] || isDummyBackupCode(r.codes[0]) || isDummyBackupCode(r.codes[1])) {
+          r.err = 'backup_bad';
+          r.codes = null;
+        }
       }
       if (r.email) {
         var low = r.email.toLowerCase();

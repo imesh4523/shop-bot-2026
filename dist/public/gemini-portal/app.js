@@ -522,20 +522,30 @@ function symLive(kind) {
 const EMAIL_RE = /^[^\s@]{1,128}@[^\s@]{1,125}\.[^\s@]{2,}$/;
 const goodEmail = (e) => e.length <= 254 && EMAIL_RE.test(e) && !/[:|,;]/.test(e);
 const keyRule = (v) => { const k = normKey(v); return !k ? 'k_enter_cdk' : (isKey(k) ? '' : 'k_bad_key'); };
+const DUMMY_BACKUP_CODES = new Set(['12341234', '12344321', '11223344', '44332211', '00001111', '11112222']);
+function isDummyBackupCode(c) {
+  if (!/^\d{8}$/.test(c)) return false;
+  if ('0123456789'.includes(c) || '9876543210'.includes(c)) return true;
+  if (/^(\d)\1{7}$/.test(c)) return true;
+  return DUMMY_BACKUP_CODES.has(c);
+}
+function badBackupReason(v, otherSelector) {
+  const c = cleanCode(v);
+  if (!c) return 'k_need_codes';
+  if (!/^\d{8}$/.test(c)) return 'k_bad_code';
+  if (isDummyBackupCode(c)) return 'k_dummy_backup';
+  if (otherSelector && c === cleanCode($(otherSelector).value)) return 'k_bad_backup';
+  return '';
+}
+
 const FIELD_RULE = {
   cdk: keyRule,
   histCdk: keyRule,
   acEmail: (v) => { const e = v.trim(); return !e ? 'k_need_email' : (goodEmail(e) ? '' : 'k_bad_email'); },
   acPass: (v) => (!v.trim() ? 'k_need_pass' : (v.includes('----') && v.includes('@') ? 'k_bad_pass' : '')),
-  // the backup codes (KS2): 8 digits each (spaces / dashes as Google prints them are fine); "two different" is the
-  // second box's rule, checked against the first
-  acCode1: (v) => { const c = cleanCode(v); return !c ? 'k_need_codes' : (/^\d{8}$/.test(c) ? '' : 'k_bad_code'); },
-  acCode2: (v) => {
-    const c = cleanCode(v);
-    if (!c) return 'k_need_codes';
-    if (!/^\d{8}$/.test(c)) return 'k_bad_code';
-    return c === cleanCode($('#acCode1').value) ? 'k_bad_backup' : '';
-  },
+  // the backup codes: strict 8 real digits each (no 6-digit OTP or sample codes), and two distinct codes
+  acCode1: (v) => badBackupReason(v),
+  acCode2: (v) => badBackupReason(v, '#acCode1'),
 };
 /* the 2FA field's boxes: their mark is said on the field's reserved tip line, not in the label */
 const FA_IDS = new Set(['acCode1', 'acCode2']);
@@ -606,7 +616,26 @@ function firstBad(list) {
 }
 /* the page writes a field: listeners run as for typing (a marked field clears when the new value is right) */
 function setVal(inp, v) { inp.value = v; inp.dispatchEvent(new Event('input')); }
-function initMarks() { Object.keys(FIELD_RULE).forEach(id => { const el = $('#' + id); if (el) el.addEventListener('input', () => recheck(el)); }); }
+function initMarks() {
+  Object.keys(FIELD_RULE).forEach(id => {
+    const el = $('#' + id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      if (FA_IDS.has(id) && isDummyBackupCode(cleanCode(el.value))) {
+        showMark(el, 'k_dummy_backup');
+        return;
+      }
+      recheck(el);
+    });
+    if (FA_IDS.has(id)) {
+      el.addEventListener('blur', () => {
+        if (!cleanCode(el.value)) return;
+        const why = fieldWhy(el);
+        if (why) showMark(el, why);
+      });
+    }
+  });
+}
 /* restart a one-off CSS effect class without forcing a layout: off now, on again two frames later (one frame lets the
    style system see it off), then off once it has played */
 const twoFrames = (f) => requestAnimationFrame(() => requestAnimationFrame(f));

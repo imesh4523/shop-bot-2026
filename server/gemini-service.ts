@@ -103,6 +103,44 @@ export function normalizeBackupCode(raw: unknown): string {
     .replace(/[\s\u200b-\u200d\u2060\ufeff-]+/g, "");
 }
 
+const DUMMY_BACKUP_CODES = new Set([
+  "12341234",
+  "12344321",
+  "11223344",
+  "44332211",
+  "00001111",
+  "11112222",
+]);
+
+/**
+ * Returns true if an 8-digit code matches common placeholder, repeated, or sequential runs
+ * (e.g. 12345678, 87654321, 00000000-99999999, 01234567, 98765432).
+ */
+export function isDummyBackupCode(normalized: string): boolean {
+  if (!/^\d{8}$/.test(normalized)) return false;
+  if ("0123456789".includes(normalized) || "9876543210".includes(normalized)) return true;
+  if (/^(\d)\1{7}$/.test(normalized)) return true;
+  return DUMMY_BACKUP_CODES.has(normalized);
+}
+
+/**
+ * Checks that a backup code normalizes to exactly 8 ASCII digits and is not a dummy/placeholder code.
+ */
+export function isValidRealBackupCode(raw: unknown): boolean {
+  const c = normalizeBackupCode(raw);
+  return /^\d{8}$/.test(c) && !isDummyBackupCode(c);
+}
+
+/**
+ * Validates that at least two backup codes were supplied, each is a real 8-digit code, and the two differ.
+ */
+export function areValidBackupCodePair(codes: string[]): boolean {
+  if (!Array.isArray(codes) || codes.length < 2) return false;
+  const c0 = normalizeBackupCode(codes[0]);
+  const c1 = normalizeBackupCode(codes[1]);
+  return /^\d{8}$/.test(c0) && /^\d{8}$/.test(c1) && c0 !== c1 && !isDummyBackupCode(c0) && !isDummyBackupCode(c1);
+}
+
 export function isValidPortalEmail(raw: unknown): boolean {
   const e = String(raw ?? "").trim();
   return e.length > 0 && e.length <= 254 && /^[^\s@]{1,128}@[^\s@]{1,125}\.[^\s@]{2,}$/.test(e) && !/[:|,;]/.test(e);
@@ -2099,7 +2137,15 @@ export class GeminiService {
     }
 
     const email = input.email.trim();
-    const isBackup = input.method === "backup" || (Array.isArray(input.codes) && input.codes.length === 2);
+    const isBackup = input.method === "backup" || (Array.isArray(input.codes) && input.codes.length > 0);
+    const normalizedCodes = isBackup ? (input.codes || []).map((c) => normalizeBackupCode(c)) : [];
+    if (isBackup && !areValidBackupCodePair(normalizedCodes)) {
+      throw new UpstreamApiError(
+        400,
+        "backup_bad",
+        "Two distinct real 8-digit Google backup codes are required (not 6-digit codes or sample codes like 12345678 / 87654321).",
+      );
+    }
 
     // Check active duplicate task locally
     const activeExisting = await db
@@ -2145,8 +2191,8 @@ export class GeminiService {
           email,
           password: input.password,
           verification_method: "backup_code",
-          backup_code_1: String(input.codes![0]),
-          backup_code_2: String(input.codes![1]),
+          backup_code_1: normalizedCodes[0],
+          backup_code_2: normalizedCodes[1],
         }
       : {
           email,
@@ -2693,7 +2739,7 @@ export class GeminiService {
         }
       }
       const codes = Array.isArray(r.codes) ? r.codes.map((x: any) => normalizeBackupCode(x)) : [];
-      if (codes.length < 2 || !/^\d{8}$/.test(codes[0]) || !/^\d{8}$/.test(codes[1]) || codes[0] === codes[1]) {
+      if (!areValidBackupCodePair(codes)) {
         badRows.push({ line, code: "backup_bad" });
         continue;
       }
