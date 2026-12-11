@@ -53,6 +53,30 @@ import FormData from "form-data";
 import { sendAdminPushNotification, initPushNotifications } from "./push-notifications";
 import { fetchLiveExchangeRates, getCachedRates, formatPriceInCurrency, SUPPORTED_CURRENCIES } from "./currency";
 import { t, SUPPORTED_LANGUAGES, type Language } from "./i18n";
+import {
+  BOT_UI_THEME_KEY,
+  invalidateBotUiThemeCache,
+  isInsightUiTheme,
+  editOrSendInsightScreen,
+  sendInsightMainMenu,
+  sendInsightShopMenu,
+  sendInsightCategoryMenu,
+  sendInsightDepositMenu,
+  sendInsightDepositMethodMenu,
+  sendInsightProfileMenu,
+  sendInsightStatsMenu,
+  sendInsightNotificationsMenu,
+  sendInsightLanguageMenu,
+  sendInsightSupportMenu,
+  sendInsightReferralMenu,
+  sendInsightInviteStatsMenu,
+  sendInsightDeveloperApiMenu,
+  sendInsightApiBalanceScreen,
+  sendInsightApiOrdersScreen,
+  sendInsightApiSellingPriceScreen,
+  buildText,
+  btn,
+} from "./bot-insight-ui";
 import { initAdminBotController, setMainBotReferenceForAdmin, isAuthorizedAdmin, sendBroadcastAdminMenu, sendAdminMenu, handleAdminCallbackQuery, handleAdminMessage } from "./admin-bot-controller";
 import { 
   processTelegramInspectorTrace, 
@@ -1105,6 +1129,9 @@ export async function registerRoutes(
       ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS referred_by TEXT;
       ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS selected_currency TEXT DEFAULT 'USD';
       ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS selected_language TEXT DEFAULT 'en';
+      ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS notify_stock_alerts BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS notify_info_alerts BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE telegram_users ADD COLUMN IF NOT EXISTS notify_referral_bonus BOOLEAN NOT NULL DEFAULT true;
 
       CREATE TABLE IF NOT EXISTS promo_codes (
         id SERIAL PRIMARY KEY,
@@ -10997,6 +11024,8 @@ app.post("/api/settings", isAuth, async (req, res) => {
     } else if (key === "CHRISTMAS_MODE") {
       const { GeminiService } = await import("./gemini-service");
       GeminiService.refreshWarmStatusSnapshot().catch(() => {});
+    } else if (key === BOT_UI_THEME_KEY) {
+      invalidateBotUiThemeCache();
     }
 
     res.json(updated);
@@ -11021,7 +11050,7 @@ app.get("/api/settings/:key", async (req, res, next) => {
     'BOT_USERNAME', 'faq_content', 'CURRENCY_RATES', 'VAPID_PUBLIC_KEY', 
     'MINI_APP_URL', 'BOT_ABOUT_TEXT', 'BOT_DESCRIPTION_TEXT', 'REVIEWS_CHANNEL_URL',
     'SHOW_OUT_OF_STOCK_PRODUCTS', 'MINI_APP_THEME', 'HERO_BANNERS_CONFIG', 'TERMS_AND_CONDITIONS',
-    'CATALOG_CUSTOM_ORDER', 'CHRISTMAS_MODE'
+    'CATALOG_CUSTOM_ORDER', 'CHRISTMAS_MODE', BOT_UI_THEME_KEY
   ];
   const isAuthorized = !!req.session?.userId || (typeof req.isAuthenticated === 'function' && req.isAuthenticated());
   if (!publicKeys.includes(req.params.key) && !isAuthorized) {
@@ -11625,15 +11654,31 @@ const patchBotMethods = (targetBot: TelegramBot) => {
            str.includes('Invalid button style specified');
   };
 
-  const stripButtonStyles = (options?: any) => {
+  const isCustomEmojiOrMarkupInvalid = (err: any): boolean => {
+    if (!err) return false;
+    const combined = `${err.message || ""} ${err.description || err.response?.body?.description || ""} ${String(err)}`.toLowerCase();
+    return combined.includes('custom_emoji_invalid') ||
+           combined.includes('icon_custom_emoji_id') ||
+           combined.includes('button_copy_text_invalid') ||
+           combined.includes('copy_text');
+  };
+
+  const stripButtonStyles = (options?: any, stripCustomFields: boolean = false) => {
     if (!options) return options;
     const opts = JSON.parse(JSON.stringify(options));
     if (opts.reply_markup) {
       if (opts.reply_markup.inline_keyboard && Array.isArray(opts.reply_markup.inline_keyboard)) {
         for (const row of opts.reply_markup.inline_keyboard) {
           if (Array.isArray(row)) {
-            for (const btn of row) {
-              delete btn.style;
+            for (const b of row) {
+              delete b.style;
+              if (stripCustomFields) {
+                delete b.icon_custom_emoji_id;
+                if (b.copy_text && !b.callback_data && !b.url) {
+                  b.callback_data = 'insight_copy_fallback';
+                  delete b.copy_text;
+                }
+              }
             }
           }
         }
@@ -11641,8 +11686,9 @@ const patchBotMethods = (targetBot: TelegramBot) => {
       if (opts.reply_markup.keyboard && Array.isArray(opts.reply_markup.keyboard)) {
         for (const row of opts.reply_markup.keyboard) {
           if (Array.isArray(row)) {
-            for (const btn of row) {
-              delete btn.style;
+            for (const b of row) {
+              delete b.style;
+              if (stripCustomFields) delete b.icon_custom_emoji_id;
             }
           }
         }
@@ -11655,10 +11701,11 @@ const patchBotMethods = (targetBot: TelegramBot) => {
     try {
       return await originalSendMessage(chatId, text, options);
     } catch (err: any) {
-      if (isButtonStyleInvalid(err)) {
-        console.warn(`[Bot API] Invalid button style detected. Stripping style attributes and retrying sendMessage to ${chatId}`);
-        const cleanOpts = stripButtonStyles(options);
-        return await originalSendMessage(chatId, text, cleanOpts);
+      if (isButtonStyleInvalid(err) || isCustomEmojiOrMarkupInvalid(err)) {
+        console.warn(`[Bot API] Stripping unsupported button style/emoji/copy_text and retrying sendMessage to ${chatId}`);
+        const cleanOpts = stripButtonStyles(options, true);
+        const cleanText = isDocumentInvalid(err) && typeof text === 'string' ? stripEmojis(text) : text;
+        return await originalSendMessage(chatId, cleanText, cleanOpts);
       }
       if (isDocumentInvalid(err) && typeof text === 'string' && text.includes('<tg-emoji')) {
         console.warn(`[Bot API] DOCUMENT_INVALID detected. Stripping tg-emoji tags and retrying sendMessage to ${chatId}`);
@@ -11673,10 +11720,11 @@ const patchBotMethods = (targetBot: TelegramBot) => {
     try {
       return await originalEditMessageText(text, options);
     } catch (err: any) {
-      if (isButtonStyleInvalid(err)) {
-        console.warn(`[Bot API] Invalid button style detected. Stripping style attributes and retrying editMessageText`);
-        const cleanOpts = stripButtonStyles(options);
-        return await originalEditMessageText(text, cleanOpts);
+      if (isButtonStyleInvalid(err) || isCustomEmojiOrMarkupInvalid(err)) {
+        console.warn(`[Bot API] Stripping unsupported button style/emoji/copy_text and retrying editMessageText`);
+        const cleanOpts = stripButtonStyles(options, true);
+        const cleanText = isDocumentInvalid(err) && typeof text === 'string' ? stripEmojis(text) : text;
+        return await originalEditMessageText(cleanText, cleanOpts);
       }
       if (isDocumentInvalid(err) && typeof text === 'string' && text.includes('<tg-emoji')) {
         console.warn(`[Bot API] DOCUMENT_INVALID detected. Stripping tg-emoji tags and retrying editMessageText`);
@@ -12244,6 +12292,16 @@ const sendOrEditScreenWithPhoto = async (
   messageId?: number,
   forceMediaEdit: boolean = false
 ) => {
+  if (await isInsightUiTheme()) {
+    await editOrSendInsightScreen(
+      targetBot,
+      chatId,
+      caption,
+      replyMarkup?.inline_keyboard || [],
+      messageId,
+    );
+    return;
+  }
   const token = (targetBot as any)?.token;
   const targetBannerName = path.basename(bannerPath);
   const cachedFileId = getCachedBannerFileId(bannerPath);
@@ -12416,6 +12474,10 @@ interface UserProfileStats {
 const userProfileStatsCache = new Map<number, UserProfileStats>();
 
 const sendUserProfileCard = async (targetBot: TelegramBot, chatId: number, userId: string, msgFrom?: any, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightProfileMenu(targetBot, chatId, userId, msgFrom, messageId);
+    return;
+  }
   const userToDisplay = await getFastTelegramUser(userId) || await storage.createTelegramUser({
     telegramId: userId,
     username: msgFrom?.username || null,
@@ -12518,6 +12580,10 @@ const sendUserProfileCard = async (targetBot: TelegramBot, chatId: number, userI
 };
 
 const sendCatalogMenu = async (targetBot: TelegramBot, chatId: number, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightShopMenu(targetBot, chatId, await getCatalogDataFast(), messageId);
+    return;
+  }
   const tgUser = await getFastTelegramUser(chatId.toString());
   const userLang = (tgUser as any)?.selectedLanguage || 'en';
 
@@ -13198,6 +13264,10 @@ async function processReferralDepositCommission(referredTelegramId: string, depo
 }
 
 const sendReferralProgramScreen = async (targetBot: TelegramBot, chatId: number, userId: string, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightReferralMenu(targetBot, chatId, userId, messageId);
+    return;
+  }
   const tgUser = await storage.getTelegramUser(userId);
   const rewardUsdtSetting = (await storage.getSetting("REFERRAL_REWARD_USDT"))?.value || "0.15";
   const minWithdrawSetting = (await storage.getSetting("REFERRAL_MIN_WITHDRAW_USDT"))?.value || "3.00";
@@ -13321,6 +13391,10 @@ const sendCurrencyScreen = async (targetBot: TelegramBot, chatId: number, userId
 };
 
 const sendLanguageScreen = async (targetBot: TelegramBot, chatId: number, userId: string, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightLanguageMenu(targetBot, chatId, userId, messageId);
+    return;
+  }
   const tgUser = await storage.getTelegramUser(userId);
   const currLang = (tgUser as any)?.selectedLanguage || "en";
 
@@ -13583,6 +13657,10 @@ const sendPromoCodeScreen = async (targetBot: TelegramBot, chatId: number, userI
 };
 
 const sendAddFundsScreen = async (targetBot: TelegramBot, chatId: number, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightDepositMenu(targetBot, chatId, messageId);
+    return;
+  }
   const topUpCaption = `<tg-emoji emoji-id="5429518319243775957">📊</tg-emoji> <b>Balance Top-up</b>\n\nChoose payment method:`;
 
   const inline_keyboard = [
@@ -13607,6 +13685,10 @@ const sendAddFundsScreen = async (targetBot: TelegramBot, chatId: number, messag
 };
 
 const sendSupportScreen = async (targetBot: TelegramBot, chatId: number, messageId?: number) => {
+  if (await isInsightUiTheme()) {
+    await sendInsightSupportMenu(targetBot, chatId, messageId);
+    return;
+  }
   const tgUser = await storage.getTelegramUser(chatId.toString());
   const userLang = (tgUser as any)?.selectedLanguage || 'en';
 
@@ -15318,6 +15400,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
           console.error("Failed to track software update user interaction:", trackErr);
         }
 
+        if (await isInsightUiTheme()) {
+          await sendInsightMainMenu(targetBot, chatId, query.from?.first_name || tgUser.firstName || 'Friend');
+          return;
+        }
         const bannerPath = path.join(process.cwd(), "public", "imesh_cloudbot_banner.png");
         const welcomeCaption = `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>Welcome to</b>\n<b>@Imesh_cloud_bot</b> !\n\nChoose a section from the menu below.`;
         const startInlineMarkup = {
@@ -15350,6 +15436,95 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         return;
       }
 
+      // --- INSIGHT UI INTERACTIVE SCREENS & ACTIONS ---
+      if (data === 'insight_shop_refresh') {
+        await sendInsightShopMenu(targetBot, chatId, await getCatalogDataFast(), msgId);
+        return;
+      }
+
+      if (data === 'insight_dep_custom') {
+        await storage.updateTelegramUserByChatId(userId, {
+          lastAction: 'awaiting_insight_deposit_amount',
+          lastMessageId: msgId,
+        });
+        tgUserFastCache.delete(userId);
+        const prompt = buildText(
+          `{moneybag} <b>Enter Custom Deposit Amount</b>\n\nPlease reply in chat with the amount in USD you want to deposit (e.g. <code>12.50</code>):`,
+        );
+        await editOrSendInsightScreen(targetBot, chatId, prompt, [[btn('Back', 'add_funds')]], msgId);
+        return;
+      }
+
+      if (data.startsWith('insight_dep_')) {
+        const amt = parseFloat(data.replace('insight_dep_', ''));
+        if (!isNaN(amt) && amt > 0 && amt <= 100000) {
+          await sendInsightDepositMethodMenu(targetBot, chatId, amt, msgId);
+        }
+        return;
+      }
+
+      if (data === 'insight_stats') {
+        await sendInsightStatsMenu(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_notifications') {
+        await sendInsightNotificationsMenu(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_notif_stock' || data === 'insight_notif_info' || data === 'insight_notif_ref') {
+        const updatePayload: any = {};
+        if (data === 'insight_notif_stock') updatePayload.notifyStockAlerts = !((tgUser as any).notifyStockAlerts !== false);
+        if (data === 'insight_notif_info') updatePayload.notifyInfoAlerts = !((tgUser as any).notifyInfoAlerts !== false);
+        if (data === 'insight_notif_ref') updatePayload.notifyReferralBonus = !((tgUser as any).notifyReferralBonus !== false);
+        await storage.updateTelegramUser(tgUser.id, updatePayload);
+        tgUserFastCache.delete(userId);
+        await sendInsightNotificationsMenu(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_invite_stats') {
+        await sendInsightInviteStatsMenu(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_api_balance') {
+        await sendInsightApiBalanceScreen(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_api_orders') {
+        await sendInsightApiOrdersScreen(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_api_prices') {
+        await sendInsightApiSellingPriceScreen(targetBot, chatId, msgId);
+        return;
+      }
+
+      if (data === 'insight_api_regen') {
+        const existingKey = await storage.getApiKeyByTelegramUser(tgUser.id);
+        if (existingKey) {
+          await storage.revokeApiKey(existingKey.id);
+        }
+        const { fullKey, keyHash, keyHint } = generateApiKey();
+        await storage.createApiKey(tgUser.id, fullKey, keyHash, keyHint);
+        if (query.id) {
+          await targetBot.answerCallbackQuery(query.id, { text: "✅ API key regenerated!", show_alert: false }).catch(() => {});
+        }
+        await sendInsightDeveloperApiMenu(targetBot, chatId, userId, msgId);
+        return;
+      }
+
+      if (data === 'insight_copy_fallback') {
+        if (query.id) {
+          await targetBot.answerCallbackQuery(query.id, { text: "Tap and hold the monospace link above to copy it!", show_alert: true }).catch(() => {});
+        }
+        return;
+      }
+
       // --- LOGIC FROM LISTENER 1 & 2 ---
       if (data === 'buy' || data === 'catalog') {
         await sendCatalogMenu(targetBot, chatId, msgId);
@@ -15364,7 +15539,9 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
       if (data === 'create_api_key') {
         const { fullKey, keyHash, keyHint } = generateApiKey();
         await storage.createApiKey(tgUser.id, fullKey, keyHash, keyHint);
-        await targetBot.sendMessage(chatId, `🔑 <b>New Enterprise API Key Generated:</b>\n\n<code>${fullKey}</code>\n\n⚠️ <i>Please copy and store your API key now. For your security, the full key cannot be recovered once this screen is closed.</i>`, { parse_mode: 'HTML' }).catch(() => {});
+        if (!(await isInsightUiTheme())) {
+          await targetBot.sendMessage(chatId, `🔑 <b>New Enterprise API Key Generated:</b>\n\n<code>${fullKey}</code>\n\n⚠️ <i>Please copy and store your API key now. For your security, the full key cannot be recovered once this screen is closed.</i>`, { parse_mode: 'HTML' }).catch(() => {});
+        }
         await sendDeveloperApiScreen(targetBot, chatId, userId, msgId);
         return;
       }
@@ -15632,6 +15809,7 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
       if (data.startsWith('set_lang_')) {
         const lang = data.substring(9);
         await storage.updateTelegramUser(tgUser.id, { selectedLanguage: lang } as any);
+        tgUserFastCache.delete(userId);
         await sendLanguageScreen(targetBot, chatId, userId, msgId);
         return;
       }
@@ -15649,6 +15827,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
       }
 
       if (data === 'main_menu') {
+        if (await isInsightUiTheme()) {
+          await sendInsightMainMenu(targetBot, chatId, query.from?.first_name || tgUser.firstName || 'Friend', msgId);
+          return;
+        }
         const userLang = (tgUser as any)?.selectedLanguage || 'en';
         const bannerPath = path.join(process.cwd(), "public", "imesh_cloudbot_banner.png");
         const welcomeCaption = `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>${t(userLang, 'welcome_title')}</b>\n\n${t(userLang, 'welcome_sub')}`;
@@ -16527,6 +16709,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
 
       if (data.startsWith('cat_')) {
         const category = data.substring(4);
+        if (await isInsightUiTheme()) {
+          await sendInsightCategoryMenu(targetBot, chatId, category, await getCatalogDataFast(), msgId);
+          return;
+        }
         const showOutOfStockSetting = await storage.getSetting("SHOW_OUT_OF_STOCK_PRODUCTS");
         const showOutOfStock = showOutOfStockSetting?.value === "true";
 
@@ -18771,6 +18957,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
   });
 
   async function sendDeveloperApiScreen(targetBot: TelegramBot, chatId: number, userId: string, messageIdToEdit?: number) {
+    if (await isInsightUiTheme()) {
+      await sendInsightDeveloperApiMenu(targetBot, chatId, userId, messageIdToEdit);
+      return;
+    }
     try {
       const tgUser = await storage.getTelegramUserByChatId(userId);
       if (!tgUser) {
@@ -18985,6 +19175,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
 
       const sendWelcomeBanner = async () => {
         dismissKeyboardIfDisabled(targetBot, chatId).catch(() => {});
+        if (await isInsightUiTheme()) {
+          await sendInsightMainMenu(targetBot, chatId, msg.from?.first_name || 'Friend');
+          return;
+        }
         const bannerFileId = getCachedBannerFileId(bannerPath);
 
         if (bannerFileId || fs.existsSync(bannerPath)) {
@@ -19149,6 +19343,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         if (msg.text?.startsWith('/')) {
           if (msg.text === '/menu') {
             await storage.updateTelegramUserByChatId(userId, { lastAction: null });
+            if (await isInsightUiTheme()) {
+              await sendInsightMainMenu(targetBot, chatId, msg.from?.first_name || tgUser.firstName || 'Friend');
+              return;
+            }
             const userLang = (tgUser as any)?.selectedLanguage || 'en';
             const bannerPath = path.join(process.cwd(), "public", "imesh_cloudbot_banner.png");
             const welcomeCaption = `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>${t(userLang, 'welcome_title')}</b>\n\n${t(userLang, 'welcome_sub')}`;
@@ -19306,6 +19504,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         if (isMainMenuNav || isCancelNav) {
           console.log(`[Nav Override] Main menu requested for user: ${userId}`);
           await storage.updateTelegramUserByChatId(userId, { lastAction: null });
+          if (await isInsightUiTheme()) {
+            await sendInsightMainMenu(targetBot, chatId, msg.from?.first_name || tgUser.firstName || 'Friend');
+            return;
+          }
           const userLang = (tgUser as any)?.selectedLanguage || 'en';
           const bannerPath = path.join(process.cwd(), "public", "imesh_cloudbot_banner.png");
           const welcomeCaption = `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>${t(userLang, 'welcome_title')}</b>\n\n${t(userLang, 'welcome_sub')}`;
@@ -20569,6 +20771,25 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
           // Also clear the last action if it was a real logic error
           await storage.updateTelegramUser(tgUser.id, { lastAction: null });
         }
+      } else if (tgUser?.lastAction === 'awaiting_insight_deposit_amount') {
+        const amount = parseFloat((normalizedText || '').replace(/[^0-9.]/g, '') || '0');
+        try {
+          if (tgUser.lastMessageId) {
+            await targetBot.deleteMessage(chatId, tgUser.lastMessageId).catch(() => {});
+          }
+          await targetBot.deleteMessage(chatId, msg.message_id).catch(() => {});
+        } catch {}
+
+        if (isNaN(amount) || amount < 1 || amount > 100000) {
+          await targetBot.sendMessage(
+            chatId,
+            '❌ Invalid amount. Please enter a number between $1 and $100,000.',
+          ).catch(() => {});
+          return;
+        }
+        await storage.updateTelegramUserByChatId(userId, { lastAction: null });
+        tgUserFastCache.delete(userId);
+        await sendInsightDepositMethodMenu(targetBot, chatId, amount);
       } else if (tgUser?.lastAction === 'awaiting_cryptobot_amount') {
         const amount = parseFloat(normalizedText || "0");
 

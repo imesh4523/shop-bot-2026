@@ -134,6 +134,43 @@ export default function SettingsPage() {
     }
   }, [adminBotTokenSetting]);
 
+  const [botUiTheme, setBotUiTheme] = useState<"classic" | "insight">("classic");
+  const { data: botUiThemeSetting } = useQuery<{ key: string; value: string }>({
+    queryKey: ["/api/settings/TELEGRAM_BOT_UI_THEME"],
+  });
+  useEffect(() => {
+    if (botUiThemeSetting?.value === "insight" || botUiThemeSetting?.value === "classic") {
+      setBotUiTheme(botUiThemeSetting.value);
+    }
+  }, [botUiThemeSetting]);
+
+  const botUiThemeMutation = useMutation({
+    mutationFn: async (value: "classic" | "insight") => {
+      const res = await apiRequest("POST", "/api/settings", {
+        key: "TELEGRAM_BOT_UI_THEME",
+        value,
+      });
+      return res.json();
+    },
+    onSuccess: (_data, value) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/TELEGRAM_BOT_UI_THEME"] });
+      toast({
+        title: value === "insight" ? "Insight Minimal Bot UI Activated!" : "Classic Cyber Bot UI Activated!",
+        description:
+          value === "insight"
+            ? "Telegram bot now uses the compact custom-emoji UI with in-place editing, deposit presets, and Developer API dashboard."
+            : "Telegram bot switched back to your original photo-banner layout.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Failed to Switch Telegram Bot UI",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   const [miniAppTheme, setMiniAppTheme] = useState("v2_modern");
   const { data: miniAppThemeSetting } = useQuery<{ key: string, value: string }>({
     queryKey: ["/api/settings/MINI_APP_THEME"],
@@ -1190,6 +1227,83 @@ export default function SettingsPage() {
             <ArrowRight className="w-5 h-5 text-emerald-400 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>
+
+        {/* Telegram Bot UI Theme Selector Card */}
+        <Card className="glass-card border-0 bg-gradient-to-br from-indigo-950/40 via-background/80 to-indigo-900/20 border border-indigo-500/20 shadow-2xl">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-2xl font-bold flex items-center gap-2 text-white">
+                <Bot className="w-6 h-6 text-indigo-400" />
+                Telegram Bot UI Theme
+              </CardTitle>
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                Live Switcher
+              </span>
+            </div>
+            <CardDescription className="text-white/60">
+              Switch live at any time between your original banner bot interface and the new compact Insight UI. Zero data loss.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div
+                onClick={() => {
+                  setBotUiTheme("insight");
+                  botUiThemeMutation.mutate("insight");
+                }}
+                className={`p-5 rounded-2xl cursor-pointer transition-all duration-300 border-2 relative overflow-hidden ${
+                  botUiTheme === "insight"
+                    ? "bg-indigo-950/85 border-indigo-400 shadow-lg shadow-indigo-950/40 scale-[1.02]"
+                    : "bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-2xl">🔥</span>
+                  {botUiTheme === "insight" && (
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-indigo-400 text-indigo-950 px-2.5 py-0.5 rounded-full">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-base font-extrabold text-white">Insight Minimal UI (New)</h4>
+                <p className="text-xs text-white/60 mt-1 leading-relaxed">
+                  Custom-emoji icon buttons, quote-block cards, 2-column category shop grid, Deposit presets, Notification toggles, Refer &amp; Earn &amp; Developer API dashboard with in-place edits.
+                </p>
+                <div className="mt-4 flex items-center gap-1.5 text-[11px] font-bold text-indigo-300">
+                  <span>✨ Instant In-Place Bot Editing</span>
+                </div>
+              </div>
+
+              <div
+                onClick={() => {
+                  setBotUiTheme("classic");
+                  botUiThemeMutation.mutate("classic");
+                }}
+                className={`p-5 rounded-2xl cursor-pointer transition-all duration-300 border-2 relative overflow-hidden ${
+                  botUiTheme === "classic"
+                    ? "bg-purple-950/80 border-purple-400 shadow-lg shadow-purple-950/40 scale-[1.02]"
+                    : "bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-2xl">🖼️</span>
+                  {botUiTheme === "classic" && (
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-purple-400 text-purple-950 px-2.5 py-0.5 rounded-full">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-base font-extrabold text-white">Classic Banner UI (Original)</h4>
+                <p className="text-xs text-white/60 mt-1 leading-relaxed">
+                  Original custom PNG banners per screen, Catalog / Profile / Useful links / Support buttons &amp; multi-currency view.
+                </p>
+                <div className="mt-4 flex items-center gap-1.5 text-[11px] font-bold text-purple-300">
+                  <span>💎 Original Store Bot Layout</span>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Storefront Theme Selector Card */}
         <Card className="glass-card border-0 bg-gradient-to-br from-purple-950/40 via-background/80 to-purple-900/20 border border-purple-500/20 shadow-2xl">

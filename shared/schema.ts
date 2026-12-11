@@ -75,6 +75,9 @@ export const telegramUsers = pgTable("telegram_users", {
   referredBy: text("referred_by"),
   linkedUserId: integer("linked_user_id"),
   linkedTelegramId: text("linked_telegram_id"),
+  notifyStockAlerts: boolean("notify_stock_alerts").notNull().default(true),
+  notifyInfoAlerts: boolean("notify_info_alerts").notNull().default(true),
+  notifyReferralBonus: boolean("notify_referral_bonus").notNull().default(true),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

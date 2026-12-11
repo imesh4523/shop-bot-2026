@@ -1,4 +1,4 @@
-export type Language = 'en' | 'ru' | 'hi' | 'zh' | 'vi';
+export type Language = 'en' | 'ru' | 'hi' | 'zh' | 'vi' | 'id' | 'es' | 'ar';
 
 export interface LanguageInfo {
   code: Language;
@@ -12,10 +12,13 @@ export const SUPPORTED_LANGUAGES: Record<Language, LanguageInfo> = {
   ru: { code: 'ru', name: 'Russian', nativeName: 'Русский', customEmojiId: '5231449120635370684' },
   hi: { code: 'hi', name: 'Hindi', nativeName: 'हिंदी', customEmojiId: '6113971389935391397' },
   zh: { code: 'zh', name: 'Chinese', nativeName: '中文', customEmojiId: '5854908544712707500' },
-  vi: { code: 'vi', name: 'Vietnamese', nativeName: 'Tiếng Việt', customEmojiId: '5429518319243775957' }
+  vi: { code: 'vi', name: 'Vietnamese', nativeName: 'Tiếng Việt', customEmojiId: '5429518319243775957' },
+  id: { code: 'id', name: 'Indonesian', nativeName: 'Indonesia', customEmojiId: '5404617696589390973' },
+  es: { code: 'es', name: 'Spanish', nativeName: 'Español', customEmojiId: '5404617696589390973' },
+  ar: { code: 'ar', name: 'Arabic', nativeName: 'العربية', customEmojiId: '5404617696589390973' },
 };
 
-export const TRANSLATIONS: Record<Language, Record<string, string>> = {
+export const TRANSLATIONS: Partial<Record<Language, Record<string, string>>> & { en: Record<string, string> } = {
   en: {
     welcome_title: "Welcome to @Imesh_cloud_bot!",
     welcome_sub: "Choose a section from the menu below.",
@@ -249,6 +252,6 @@ export const TRANSLATIONS: Record<Language, Record<string, string>> = {
 };
 
 export function t(lang: Language | string | undefined, key: string): string {
-  const currentLang = (lang && TRANSLATIONS[lang as Language]) ? (lang as Language) : 'en';
-  return TRANSLATIONS[currentLang][key] || TRANSLATIONS.en[key] || key;
+  const dict = (lang && TRANSLATIONS[lang as Language]) || TRANSLATIONS.en;
+  return dict[key] || TRANSLATIONS.en[key] || key;
 }
