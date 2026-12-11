@@ -33,6 +33,18 @@ export const EMOJI = {
   check_status: { id: "5834512372089230429", fallback: "🟢" },
   box: { id: "5884479287171485878", fallback: "📦" },
   hourglass: { id: "5451732530048802485", fallback: "⏳" },
+  stock_alerts: { id: "5834663185570866661", fallback: "📣" },
+  info_alerts: { id: "5832401533102199568", fallback: "ℹ️" },
+  referral_alerts: { id: "5832370613632635973", fallback: "🌿" },
+  back: { id: "6165956278221806862", fallback: "⏪" },
+  binance: { id: "5830054183151080524", fallback: "🔸" },
+  trc20: { id: "5814643080283821212", fallback: "♦️" },
+  bep20: { id: "5829978819359937589", fallback: "🪙" },
+  copy: { id: "5895770017458294953", fallback: "📋" },
+  transfer_wallet: { id: "5902056028513505203", fallback: "💳" },
+  selling_price: { id: "5893365462837760511", fallback: "💱" },
+  regen_key: { id: "5893368370530621889", fallback: "🔄" },
+  api_docs: { id: "5902432207519093015", fallback: "📖" },
 } as const;
 
 export type EmojiKey = keyof typeof EMOJI;
@@ -170,7 +182,7 @@ export async function editOrSendInsightScreen(
   });
 }
 
-function getCategoryEmojiId(category: string, fallbackProductEmojiId?: string | null): string | null {
+function getCategoryEmojiId(category: string, fallbackProductEmojiId?: string | null): string {
   if (fallbackProductEmojiId) return fallbackProductEmojiId;
   const low = category.toLowerCase();
   if (low.includes("aws")) return "5785025630055700143";
@@ -181,7 +193,7 @@ function getCategoryEmojiId(category: string, fallbackProductEmojiId?: string | 
   if (low.includes("kamatera")) return "5785070770161980265";
   if (low.includes("gemini")) return "5377660214096974712";
   if (low.includes("chatgpt") || low.includes("openai") || low.includes("grok")) return "5404617696589390973";
-  return null;
+  return EMOJI.box.id;
 }
 
 async function resolveStoreBranding(targetBot: TelegramBot): Promise<{
@@ -252,8 +264,8 @@ export async function sendInsightMainMenu(
   );
 
   const channelButton = channelUrl
-    ? btn("Channel", null, null, null, { url: channelUrl })
-    : btn("Channel", "channel");
+    ? btn("Channel", null, null, "link", { url: channelUrl })
+    : btn("Channel", "channel", null, "link");
 
   const keyboard: InsightButtonSpec[][] = [
     [btn("Shop", "buy", null, "shop")],
@@ -333,7 +345,7 @@ export async function sendInsightShopMenu(
   if (keyboard.length === 0) {
     keyboard.push([btn("No products currently available", "insight_shop_refresh")]);
   }
-  keyboard.push([btn("Refresh", "insight_shop_refresh"), btn("Back", "main_menu")]);
+  keyboard.push([btn("Refresh", "insight_shop_refresh", null, "regen_key"), btn("Back", "main_menu", null, "back")]);
 
   const text = `💼 <b>Available Products :</b>`;
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -376,7 +388,7 @@ export async function sendInsightCategoryMenu(
   if (keyboard.length === 0) {
     keyboard.push([btn("No products available", "buy")]);
   }
-  keyboard.push([btn("Refresh", `cat_${category}`), btn("Back", "buy")]);
+  keyboard.push([btn("Refresh", `cat_${category}`, null, "regen_key"), btn("Back", "buy", null, "back")]);
 
   const text = buildText(`{box} <b>{cat}</b>\n\nSelect a product below:`, { cat: escHtml(category) });
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -427,7 +439,7 @@ export async function sendInsightDepositMenu(
     ],
     [btn("$20", "insight_dep_20"), btn("$25", "insight_dep_25")],
     [btn("✍️ Custom Amount", "insight_dep_custom")],
-    [btn("Back", "main_menu")],
+    [btn("Back", "main_menu", null, "back")],
   ];
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
@@ -444,12 +456,12 @@ export async function sendInsightDepositMethodMenu(
       `Select your preferred payment method below:`,
   );
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Binance Pay / UID", `binance_amount_${cleanAmt}`, "success")],
+    [btn("Binance Pay / UID", `binance_amount_${cleanAmt}`, "success", "binance")],
     [
-      btn("USDT • BEP-20", `bep20_amount_${cleanAmt}`, "primary"),
-      btn("USDT • TRC-20", `trc20_amount_${cleanAmt}`, "primary"),
+      btn("USDT • BEP-20", `bep20_amount_${cleanAmt}`, "primary", "bep20"),
+      btn("USDT • TRC-20", `trc20_amount_${cleanAmt}`, "primary", "trc20"),
     ],
-    [btn("Back", "add_funds")],
+    [btn("Back", "add_funds", null, "back")],
   ];
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
@@ -496,8 +508,8 @@ export async function sendInsightProfileMenu(
     [btn("My Stats", "insight_stats", null, "stats")],
     [btn("Notifications", "insight_notifications", null, "bell")],
     [btn("My Orders", "purchase_history", null, "box")],
-    [btn("Language", "change_language")],
-    [btn("Back", "main_menu")],
+    [btn("Language", "change_language", null, "link")],
+    [btn("Back", "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, formattedText, keyboard, messageId);
@@ -565,21 +577,21 @@ export async function sendInsightStatsMenu(
 
   const text = buildText(
     `{stats} <b>My Stats</b>\n\n` +
-      `🛒 Orders: ${orderCount}\n` +
+      `{shop} Orders: ${orderCount}\n` +
       `{box} Items Bought: ${itemsBought}\n` +
       `{dollar} Total Spent: $${(totalSpentCents / 100).toFixed(2)}\n` +
-      `🗓 Last Order: ${escHtml(lastOrderDate)}\n\n` +
-      `Deposits: ${depositsCount}\n` +
+      `{calendar} Last Order: ${escHtml(lastOrderDate)}\n\n` +
+      `{wallet} Deposits: ${depositsCount}\n` +
       `{moneybag} Withdrawn: $${(withdrawnCents / 100).toFixed(2)}\n` +
       `{hourglass} Pending Withdrawals: ${pendingWithdrawals}\n\n` +
       `{referral_user} Referrals: ${referralCount}\n` +
-      `Referral Earned: $${(referralEarnedCents / 100).toFixed(2)}\n` +
+      `{refer} Referral Earned: $${(referralEarnedCents / 100).toFixed(2)}\n` +
       `{wallet} Referral Balance: $${refBalanceUsd}`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Refresh", "insight_stats")],
-    [btn("Back", "profile")],
+    [btn("Refresh", "insight_stats", null, "regen_key")],
+    [btn("Back", "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -603,10 +615,10 @@ export async function sendInsightNotificationsMenu(
 
   const text = buildText(`{bell} <b>Notifications :</b>`);
   const keyboard: InsightButtonSpec[][] = [
-    [btn(`Stock Alerts: ${stockOn ? "ON" : "OFF"}`, "insight_notif_stock", stockOn ? "success" : "danger")],
-    [btn(`Info Alerts: ${infoOn ? "ON" : "OFF"}`, "insight_notif_info", infoOn ? "success" : "danger")],
-    [btn(`Referral Bonus: ${refOn ? "ON" : "OFF"}`, "insight_notif_ref", refOn ? "success" : "danger")],
-    [btn("Back", "profile")],
+    [btn(`Stock Alerts: ${stockOn ? "ON" : "OFF"}`, "insight_notif_stock", stockOn ? "success" : "danger", "stock_alerts")],
+    [btn(`Info Alerts: ${infoOn ? "ON" : "OFF"}`, "insight_notif_info", infoOn ? "success" : "danger", "info_alerts")],
+    [btn(`Referral Bonus: ${refOn ? "ON" : "OFF"}`, "insight_notif_ref", refOn ? "success" : "danger", "referral_alerts")],
+    [btn("Back", "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -644,7 +656,7 @@ export async function sendInsightLanguageMenu(
       btn(currLang === "ru" ? "🇷🇺 Русский ✓" : "🇷🇺 Русский", "set_lang_ru"),
     ],
     [btn(currLang === "ar" ? "🇸🇦 العربية ✓" : "🇸🇦 العربية", "set_lang_ar")],
-    [btn("Back", "profile")],
+    [btn("Back", "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -668,8 +680,8 @@ export async function sendInsightSupportMenu(
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Contact Support", null, null, null, { url: `https://t.me/${supportUsername}` })],
-    [btn("Back", "main_menu")],
+    [btn("Contact Support", null, null, "support", { url: `https://t.me/${supportUsername}` })],
+    [btn("Back", "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -724,10 +736,10 @@ export async function sendInsightReferralMenu(
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Copy Referral Link", null, null, null, { copy_text: refLink })],
-    [btn("Transfer to Wallet", "convert_ref_to_bal")],
+    [btn("Copy Referral Link", null, null, "copy", { copy_text: refLink })],
+    [btn("Transfer to Wallet", "convert_ref_to_bal", null, "transfer_wallet")],
     [btn("Invite Stats", "insight_invite_stats", null, "stats")],
-    [btn("Back", "main_menu")],
+    [btn("Back", "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -769,7 +781,7 @@ export async function sendInsightInviteStatsMenu(
     targetBot,
     chatId,
     text,
-    [[btn("Refresh", "insight_invite_stats")], [btn("Back", "referral_program")]],
+    [[btn("Refresh", "insight_invite_stats", null, "regen_key")], [btn("Back", "referral_program", null, "back")]],
     messageId,
   );
 }
@@ -802,8 +814,8 @@ export async function sendInsightDeveloperApiMenu(
     );
     const kb: InsightButtonSpec[][] = [
       [btn("Create API Key", "create_api_key", "primary", "key")],
-      [btn("API Documentation", null, null, null, { url: apiDocsUrl })],
-      [btn("Back", "main_menu")],
+      [btn("API Documentation", null, null, "api_docs", { url: apiDocsUrl })],
+      [btn("Back", "main_menu", null, "back")],
     ];
     await editOrSendInsightScreen(targetBot, chatId, text, kb, messageId);
     return;
@@ -848,10 +860,10 @@ export async function sendInsightDeveloperApiMenu(
       btn("API Balance", "insight_api_balance", null, "wallet"),
       btn("API Orders", "insight_api_orders", null, "box"),
     ],
-    [btn("My Selling Price", "insight_api_prices")],
-    [btn("Regenerate Key", "insight_api_regen")],
-    [btn("API Documentation", null, null, null, { url: apiDocsUrl })],
-    [btn("Back", "main_menu")],
+    [btn("My Selling Price", "insight_api_prices", null, "selling_price")],
+    [btn("Regenerate Key", "insight_api_regen", null, "regen_key")],
+    [btn("API Documentation", null, null, "api_docs", { url: apiDocsUrl })],
+    [btn("Back", "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -880,7 +892,7 @@ export async function sendInsightApiBalanceScreen(
     targetBot,
     chatId,
     text,
-    [[btn("Deposit", "add_funds", "success", "wallet")], [btn("Back", "dev_api_menu")]],
+    [[btn("Deposit", "add_funds", "success", "wallet")], [btn("Back", "dev_api_menu", null, "back")]],
     messageId,
   );
 }
@@ -913,7 +925,7 @@ export async function sendInsightApiOrdersScreen(
     targetBot,
     chatId,
     text,
-    [[btn("Refresh", "insight_api_orders")], [btn("Back", "dev_api_menu")]],
+    [[btn("Refresh", "insight_api_orders", null, "regen_key")], [btn("Back", "dev_api_menu", null, "back")]],
     messageId,
   );
 }
@@ -942,5 +954,5 @@ export async function sendInsightApiSellingPriceScreen(
   const text = buildText(
     `{dollar} <b>My Selling Price (API Rates)</b>\n\n<blockquote>${lines}</blockquote>`,
   );
-  await editOrSendInsightScreen(targetBot, chatId, text, [[btn("Back", "dev_api_menu")]], messageId);
+  await editOrSendInsightScreen(targetBot, chatId, text, [[btn("Back", "dev_api_menu", null, "back")]], messageId);
 }

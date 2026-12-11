@@ -15451,7 +15451,7 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         const prompt = buildText(
           `{moneybag} <b>Enter Custom Deposit Amount</b>\n\nPlease reply in chat with the amount in USD you want to deposit (e.g. <code>12.50</code>):`,
         );
-        await editOrSendInsightScreen(targetBot, chatId, prompt, [[btn('Back', 'add_funds')]], msgId);
+        await editOrSendInsightScreen(targetBot, chatId, prompt, [[btn('Back', 'add_funds', null, 'back')]], msgId);
         return;
       }
 
