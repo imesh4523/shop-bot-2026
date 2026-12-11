@@ -1,10 +1,10 @@
 import type TelegramBot from "node-telegram-bot-api";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import { db } from "./db";
-import { apiKeys, orders, payments, products, referrals, telegramUsers } from "@shared/schema";
+import { orders, payments, products, referrals } from "@shared/schema";
 import { storage } from "./storage";
-import { formatPriceInCurrency } from "./currency";
 import { SUPPORTED_LANGUAGES, type Language } from "./i18n";
+import { it } from "./bot-insight-i18n";
 
 export const BOT_UI_THEME_KEY = "TELEGRAM_BOT_UI_THEME";
 export type BotUiTheme = "classic" | "insight";
@@ -177,7 +177,6 @@ export async function editOrSendInsightScreen(
       if (msg.includes("message is not modified")) {
         return;
       }
-      // If user clicked from a Classic photo banner message, remove the old photo card when transitioning cleanly
       if (msg.includes("there is no text in the message")) {
         targetBot.deleteMessage(chatId, messageId).catch(() => {});
       }
@@ -203,6 +202,12 @@ function getCategoryEmojiId(category: string, fallbackProductEmojiId?: string | 
   if (low.includes("gemini")) return "5377660214096974712";
   if (low.includes("chatgpt") || low.includes("openai") || low.includes("grok")) return "5404617696589390973";
   return EMOJI.box.id;
+}
+
+async function resolveUserLang(chatIdOrUserId: number | string, override?: string | null): Promise<string> {
+  if (override) return override;
+  const tgUser = await storage.getTelegramUser(String(chatIdOrUserId)).catch(() => undefined);
+  return (tgUser as any)?.selectedLanguage || "en";
 }
 
 async function resolveStoreBranding(targetBot: TelegramBot): Promise<{
@@ -253,38 +258,43 @@ export async function sendInsightMainMenu(
   chatId: number,
   firstName: string,
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
-  const { storeName, channelUrl } = await resolveStoreBranding(targetBot);
+  const [{ storeName, channelUrl }, lang] = await Promise.all([
+    resolveStoreBranding(targetBot),
+    resolveUserLang(chatId, langOverride),
+  ]);
+
+  const welcome = it(lang, "main_welcome", { storeName: escHtml(storeName) });
+  const hey = it(lang, "main_hey", { firstName: escHtml(firstName || "Friend") });
+  const desc = it(lang, "main_desc");
+
   const text = buildText(
-    `<b>Welcome to {storeName}</b> {fire}\n\n` +
-      `Hey {firstName} {wave}\n\n` +
-      `We offer premium digital products at the best prices. Fast, secure, and fully automated delivery.\n\n` +
+    `<b>${welcome}</b> {fire}\n\n` +
+      `${hey} {wave}\n\n` +
+      `${desc}\n\n` +
       `<blockquote>` +
-      `{shop} Shop — Browse &amp; buy products\n` +
-      `{wallet} Deposit — Add funds to your wallet\n` +
-      `{profile} My Profile — Balance, orders &amp; settings\n` +
-      `{support} Support — Get help\n` +
-      `{refer} Refer &amp; Earn — Invite friends &amp; earn rewards` +
+      `{shop} ${it(lang, "main_line_shop")}\n` +
+      `{wallet} ${it(lang, "main_line_deposit")}\n` +
+      `{profile} ${it(lang, "main_line_profile")}\n` +
+      `{support} ${it(lang, "main_line_support")}\n` +
+      `{refer} ${it(lang, "main_line_refer")}` +
       `</blockquote>`,
-    {
-      storeName: escHtml(storeName),
-      firstName: escHtml(firstName || "Friend"),
-    },
   );
 
   const channelButton = channelUrl
-    ? btn("Channel", null, null, "link", { url: channelUrl })
-    : btn("Channel", "channel", null, "link");
+    ? btn(it(lang, "btn_channel"), null, null, "link", { url: channelUrl })
+    : btn(it(lang, "btn_channel"), "channel", null, "link");
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Shop", "buy", null, "shop")],
+    [btn(it(lang, "btn_shop"), "buy", null, "shop")],
     [
-      btn("Deposit", "add_funds", "success", "wallet"),
-      btn("My Profile", "profile", "primary", "profile"),
+      btn(it(lang, "btn_deposit"), "add_funds", "success", "wallet"),
+      btn(it(lang, "btn_my_profile"), "profile", "primary", "profile"),
     ],
-    [btn("Support", "support", null, "support")],
-    [btn("Refer & Earn", "referral_program", "primary", "refer")],
-    [btn("API Key", "dev_api_menu", null, "api_gear")],
+    [btn(it(lang, "btn_support"), "support", null, "support")],
+    [btn(it(lang, "btn_refer_earn"), "referral_program", "primary", "refer")],
+    [btn(it(lang, "btn_api_key"), "dev_api_menu", null, "api_gear")],
     [channelButton],
   ];
 
@@ -301,8 +311,12 @@ export async function sendInsightShopMenu(
   chatId: number,
   catalogData: { products: any[]; credCounts: Map<number, number> },
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
-  const showOutOfStockSetting = await storage.getSetting("SHOW_OUT_OF_STOCK_PRODUCTS");
+  const [showOutOfStockSetting, lang] = await Promise.all([
+    storage.getSetting("SHOW_OUT_OF_STOCK_PRODUCTS"),
+    resolveUserLang(chatId, langOverride),
+  ]);
   const showOutOfStock = showOutOfStockSetting?.value === "true";
 
   const visibleByCat = new Map<string, any[]>();
@@ -337,7 +351,12 @@ export async function sendInsightShopMenu(
     } else if (items.length === 1) {
       const { product: p, stock, preQuota } = items[0];
       const priceUsd = (p.price / 100) % 1 === 0 ? (p.price / 100).toFixed(0) : (p.price / 100).toFixed(2);
-      const stockLabel = stock > 0 ? `Stock: ${stock}` : preQuota > 0 ? `Pre-Order: ${preQuota}` : `Stock: 0`;
+      const stockLabel =
+        stock > 0
+          ? it(lang, "shop_stock", { n: stock })
+          : preQuota > 0
+            ? it(lang, "shop_preorder", { n: preQuota })
+            : it(lang, "shop_stock", { n: 0 });
       const prodEmoji = getCategoryEmojiId(cat, p.customEmojiId);
       singleProductRows.push([
         btn(`${p.name} — $${priceUsd} (${stockLabel})`, `prod_${p.id}`, null, prodEmoji),
@@ -352,16 +371,19 @@ export async function sendInsightShopMenu(
   keyboard.push(...singleProductRows);
 
   if (keyboard.length === 0) {
-    keyboard.push([btn("No products currently available", "insight_shop_refresh")]);
+    keyboard.push([btn(it(lang, "shop_no_products"), "insight_shop_refresh")]);
   }
-  keyboard.push([btn("Refresh", "insight_shop_refresh", null, "regen_key"), btn("Back", "main_menu", null, "back")]);
+  keyboard.push([
+    btn(it(lang, "btn_refresh"), "insight_shop_refresh", null, "regen_key"),
+    btn(it(lang, "btn_back"), "main_menu", null, "back"),
+  ]);
 
-  const text = `💼 <b>Available Products :</b>`;
+  const text = `💼 <b>${escHtml(it(lang, "shop_title"))}</b>`;
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
 
 /**
- * [2b] SHOP Category drilldown (lists items inside selected category)
+ * [2b] SHOP Category drilldown
  */
 export async function sendInsightCategoryMenu(
   targetBot: TelegramBot,
@@ -369,8 +391,13 @@ export async function sendInsightCategoryMenu(
   category: string,
   catalogData: { products: any[]; credCounts: Map<number, number> },
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
-  const showOutOfStock = (await storage.getSetting("SHOW_OUT_OF_STOCK_PRODUCTS"))?.value === "true";
+  const [showOutOfStockSetting, lang] = await Promise.all([
+    storage.getSetting("SHOW_OUT_OF_STOCK_PRODUCTS"),
+    resolveUserLang(chatId, langOverride),
+  ]);
+  const showOutOfStock = showOutOfStockSetting?.value === "true";
   const keyboard: InsightButtonSpec[][] = [];
 
   for (const p of catalogData.products) {
@@ -387,7 +414,12 @@ export async function sendInsightCategoryMenu(
     }
 
     const priceUsd = (p.price / 100) % 1 === 0 ? (p.price / 100).toFixed(0) : (p.price / 100).toFixed(2);
-    const stockLabel = stock > 0 ? `Stock: ${stock}` : preQuota > 0 ? `Pre-Order: ${preQuota}` : `Stock: 0`;
+    const stockLabel =
+      stock > 0
+        ? it(lang, "shop_stock", { n: stock })
+        : preQuota > 0
+          ? it(lang, "shop_preorder", { n: preQuota })
+          : it(lang, "shop_stock", { n: 0 });
     const prodEmoji = getCategoryEmojiId(category, p.customEmojiId);
     keyboard.push([
       btn(`${p.name} — $${priceUsd} (${stockLabel})`, `prod_${p.id}`, null, prodEmoji),
@@ -395,11 +427,14 @@ export async function sendInsightCategoryMenu(
   }
 
   if (keyboard.length === 0) {
-    keyboard.push([btn("No products available", "buy")]);
+    keyboard.push([btn(it(lang, "cat_no_products"), "buy")]);
   }
-  keyboard.push([btn("Refresh", `cat_${category}`, null, "regen_key"), btn("Back", "buy", null, "back")]);
+  keyboard.push([
+    btn(it(lang, "btn_refresh"), `cat_${category}`, null, "regen_key"),
+    btn(it(lang, "btn_back"), "buy", null, "back"),
+  ]);
 
-  const text = buildText(`{box} <b>{cat}</b>\n\nSelect a product below:`, { cat: escHtml(category) });
+  const text = buildText(`{box} <b>{cat}</b>\n\n${escHtml(it(lang, "cat_select_sub"))}`, { cat: escHtml(category) });
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
 
@@ -410,6 +445,7 @@ export function buildInsightStockAlertPayload(
   product: { id: number; name: string; price: number; type?: string | null; customEmojiId?: string | null },
   addedCount: number,
   totalStock: number,
+  lang: string = "en",
 ): { text: string; reply_markup: { inline_keyboard: InsightButtonSpec[][] } } {
   const priceUsdt = (product.price / 100).toFixed(2);
   const lowName = product.name.toLowerCase();
@@ -417,9 +453,9 @@ export function buildInsightStockAlertPayload(
     ? "success"
     : "primary";
 
-  const text = `📣 ${addedCount} new stock added for <b>${escHtml(product.name)}</b>`;
+  const text = `📣 ${it(lang, "stock_alert_added", { n: addedCount, name: `<b>${escHtml(product.name)}</b>` })}`;
   const button = btn(
-    `${product.name} - ${priceUsdt} USDT (Stock: ${totalStock})`,
+    `${product.name} - ${priceUsdt} USDT (${it(lang, "shop_stock", { n: totalStock })})`,
     `prod_${product.id}`,
     style,
     getCategoryEmojiId(product.type || product.name, product.customEmojiId),
@@ -434,10 +470,11 @@ export async function sendInsightDepositMenu(
   targetBot: TelegramBot,
   chatId: number,
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
+  const lang = await resolveUserLang(chatId, langOverride);
   const text = buildText(
-    `{moneybag} <b>How much amount do you want to add?</b>\n\n` +
-      `Pick a preset below or choose Custom Amount.`,
+    `{moneybag} <b>${escHtml(it(lang, "dep_title"))}</b>\n\n${escHtml(it(lang, "dep_sub"))}`,
   );
   const keyboard: InsightButtonSpec[][] = [
     [
@@ -447,8 +484,8 @@ export async function sendInsightDepositMenu(
       btn("$15", "insight_dep_15"),
     ],
     [btn("$20", "insight_dep_20"), btn("$25", "insight_dep_25")],
-    [btn("✍️ Custom Amount", "insight_dep_custom")],
-    [btn("Back", "main_menu", null, "back")],
+    [btn(it(lang, "btn_custom_amount"), "insight_dep_custom")],
+    [btn(it(lang, "btn_back"), "main_menu", null, "back")],
   ];
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
@@ -458,19 +495,20 @@ export async function sendInsightDepositMethodMenu(
   chatId: number,
   amountUsd: number,
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
+  const lang = await resolveUserLang(chatId, langOverride);
   const cleanAmt = amountUsd % 1 === 0 ? amountUsd.toFixed(0) : amountUsd.toFixed(2);
   const text = buildText(
-    `{moneybag} <b>Deposit $${cleanAmt} USDT</b>\n\n` +
-      `Select your preferred payment method below:`,
+    `{moneybag} <b>${escHtml(it(lang, "dep_method_title", { amt: cleanAmt }))}</b>\n\n${escHtml(it(lang, "dep_method_sub"))}`,
   );
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Binance Pay / UID", `binance_amount_${cleanAmt}`, "success", "binance")],
+    [btn(it(lang, "btn_binance_pay"), `binance_amount_${cleanAmt}`, "success", "binance")],
     [
-      btn("USDT • BEP-20", `bep20_amount_${cleanAmt}`, "primary", "bep20"),
-      btn("USDT • TRC-20", `trc20_amount_${cleanAmt}`, "primary", "trc20"),
+      btn(it(lang, "btn_usdt_bep20"), `bep20_amount_${cleanAmt}`, "primary", "bep20"),
+      btn(it(lang, "btn_usdt_trc20"), `trc20_amount_${cleanAmt}`, "primary", "trc20"),
     ],
-    [btn("Back", "add_funds", null, "back")],
+    [btn(it(lang, "btn_back"), "add_funds", null, "back")],
   ];
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
@@ -497,16 +535,17 @@ export async function sendInsightProfileMenu(
     });
   }
 
+  const lang = (tgUser as any)?.selectedLanguage || "en";
   const balance = ((tgUser.balance || 0) / 100).toFixed(2);
   const joined = tgUser.createdAt
     ? new Date(tgUser.createdAt).toISOString().slice(0, 10)
     : new Date().toISOString().slice(0, 10);
 
   const formattedText = buildText(
-    `{user_profile} <b>User profile</b>\n\n` +
-      `{id_at} ID: <code>{uid}</code>\n` +
-      `{moneybag} Balance: $${balance} USDT\n` +
-      `{calendar} Joined: {joined}`,
+    `{user_profile} <b>${escHtml(it(lang, "prof_title"))}</b>\n\n` +
+      `{id_at} ${escHtml(it(lang, "prof_id"))} <code>{uid}</code>\n` +
+      `{moneybag} ${escHtml(it(lang, "prof_balance", { balance }))}\n` +
+      `{calendar} ${escHtml(it(lang, "prof_joined"))} {joined}`,
     {
       uid: escHtml(tgUser.telegramId),
       joined: escHtml(joined),
@@ -514,11 +553,11 @@ export async function sendInsightProfileMenu(
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("My Stats", "insight_stats", null, "stats")],
-    [btn("Notifications", "insight_notifications", null, "bell")],
-    [btn("My Orders", "purchase_history", null, "box")],
-    [btn("Language", "change_language", null, "language")],
-    [btn("Back", "main_menu", null, "back")],
+    [btn(it(lang, "btn_my_stats"), "insight_stats", null, "stats")],
+    [btn(it(lang, "btn_notifications"), "insight_notifications", null, "bell")],
+    [btn(it(lang, "btn_my_orders"), "purchase_history", null, "box")],
+    [btn(it(lang, "btn_language"), "change_language", null, "language")],
+    [btn(it(lang, "btn_back"), "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, formattedText, keyboard, messageId);
@@ -535,6 +574,7 @@ export async function sendInsightStatsMenu(
 ): Promise<void> {
   const tgUser = await storage.getTelegramUser(userId);
   if (!tgUser) return;
+  const lang = (tgUser as any)?.selectedLanguage || "en";
 
   const [userOrders, userPayments, userReferrals] = await Promise.all([
     db
@@ -567,8 +607,9 @@ export async function sendInsightStatsMenu(
   const orderCount = userOrders.length;
   const itemsBought = orderCount;
   const totalSpentCents = userOrders.reduce((sum, o) => sum + (o.amountPaid ?? o.price ?? 0), 0);
-  const lastOrderDate =
-    userOrders[0]?.createdAt ? new Date(userOrders[0].createdAt).toISOString().slice(0, 10) : "N/A";
+  const lastOrderDate = userOrders[0]?.createdAt
+    ? new Date(userOrders[0].createdAt).toISOString().slice(0, 10)
+    : it(lang, "stats_na");
 
   const depositsCount = userPayments.filter((p) => p.status === "completed").length;
   const pendingWithdrawals = userPayments.filter(
@@ -585,22 +626,22 @@ export async function sendInsightStatsMenu(
   const refBalanceUsd = (((tgUser as any).referralBalance || 0) / 100).toFixed(2);
 
   const text = buildText(
-    `{stats} <b>My Stats</b>\n\n` +
-      `{shop} Orders: ${orderCount}\n` +
-      `{box} Items Bought: ${itemsBought}\n` +
-      `{dollar} Total Spent: $${(totalSpentCents / 100).toFixed(2)}\n` +
-      `{calendar} Last Order: ${escHtml(lastOrderDate)}\n\n` +
-      `{wallet} Deposits: ${depositsCount}\n` +
-      `{moneybag} Withdrawn: $${(withdrawnCents / 100).toFixed(2)}\n` +
-      `{hourglass} Pending Withdrawals: ${pendingWithdrawals}\n\n` +
-      `{referral_user} Referrals: ${referralCount}\n` +
-      `{refer} Referral Earned: $${(referralEarnedCents / 100).toFixed(2)}\n` +
-      `{wallet} Referral Balance: $${refBalanceUsd}`,
+    `{stats} <b>${escHtml(it(lang, "stats_title"))}</b>\n\n` +
+      `{shop} ${escHtml(it(lang, "stats_orders", { n: orderCount }))}\n` +
+      `{box} ${escHtml(it(lang, "stats_items", { n: itemsBought }))}\n` +
+      `{dollar} ${escHtml(it(lang, "stats_spent", { amt: (totalSpentCents / 100).toFixed(2) }))}\n` +
+      `{calendar} ${escHtml(it(lang, "stats_last_order", { dt: lastOrderDate }))}\n\n` +
+      `{wallet} ${escHtml(it(lang, "stats_deposits", { n: depositsCount }))}\n` +
+      `{moneybag} ${escHtml(it(lang, "stats_withdrawn", { amt: (withdrawnCents / 100).toFixed(2) }))}\n` +
+      `{hourglass} ${escHtml(it(lang, "stats_pending_wd", { n: pendingWithdrawals }))}\n\n` +
+      `{referral_user} ${escHtml(it(lang, "stats_referrals", { n: referralCount }))}\n` +
+      `{refer} ${escHtml(it(lang, "stats_ref_earned", { amt: (referralEarnedCents / 100).toFixed(2) }))}\n` +
+      `{wallet} ${escHtml(it(lang, "stats_ref_balance", { amt: refBalanceUsd }))}`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Refresh", "insight_stats", null, "regen_key")],
-    [btn("Back", "profile", null, "back")],
+    [btn(it(lang, "btn_refresh"), "insight_stats", null, "regen_key")],
+    [btn(it(lang, "btn_back"), "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -617,17 +658,20 @@ export async function sendInsightNotificationsMenu(
 ): Promise<void> {
   const tgUser = await storage.getTelegramUser(userId);
   if (!tgUser) return;
+  const lang = (tgUser as any)?.selectedLanguage || "en";
 
   const stockOn = (tgUser as any).notifyStockAlerts !== false;
   const infoOn = (tgUser as any).notifyInfoAlerts !== false;
   const refOn = (tgUser as any).notifyReferralBonus !== false;
 
-  const text = buildText(`{bell} <b>Notifications :</b>`);
+  const stateText = (on: boolean) => it(lang, on ? "state_on" : "state_off");
+
+  const text = buildText(`{bell} <b>${escHtml(it(lang, "notif_title"))}</b>`);
   const keyboard: InsightButtonSpec[][] = [
-    [btn(`Stock Alerts: ${stockOn ? "ON" : "OFF"}`, "insight_notif_stock", stockOn ? "success" : "danger", "stock_alerts")],
-    [btn(`Info Alerts: ${infoOn ? "ON" : "OFF"}`, "insight_notif_info", infoOn ? "success" : "danger", "info_alerts")],
-    [btn(`Referral Bonus: ${refOn ? "ON" : "OFF"}`, "insight_notif_ref", refOn ? "success" : "danger", "referral_alerts")],
-    [btn("Back", "profile", null, "back")],
+    [btn(it(lang, "notif_stock", { state: stateText(stockOn) }), "insight_notif_stock", stockOn ? "success" : "danger", "stock_alerts")],
+    [btn(it(lang, "notif_info", { state: stateText(infoOn) }), "insight_notif_info", infoOn ? "success" : "danger", "info_alerts")],
+    [btn(it(lang, "notif_ref", { state: stateText(refOn) }), "insight_notif_ref", refOn ? "success" : "danger", "referral_alerts")],
+    [btn(it(lang, "btn_back"), "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -647,9 +691,9 @@ export async function sendInsightLanguageMenu(
   const currName = SUPPORTED_LANGUAGES[currLang]?.nativeName || "English";
 
   const text = buildText(
-    `{language} <b>Select Your Language</b>\n\n` +
-      `Choose your preferred language below:\n` +
-      `<i>Current: ${escHtml(currName)}</i>`,
+    `{language} <b>${escHtml(it(currLang, "lang_title"))}</b>\n\n` +
+      `${escHtml(it(currLang, "lang_sub"))}\n` +
+      `<i>${escHtml(it(currLang, "lang_current", { name: currName }))}</i>`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
@@ -666,7 +710,7 @@ export async function sendInsightLanguageMenu(
       btn(currLang === "ru" ? "Русский ✓" : "Русский", "set_lang_ru", null, "flag_ru"),
     ],
     [btn(currLang === "ar" ? "العربية ✓" : "العربية", "set_lang_ar", null, "flag_ar")],
-    [btn("Back", "profile", null, "back")],
+    [btn(it(currLang, "btn_back"), "profile", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -679,19 +723,23 @@ export async function sendInsightSupportMenu(
   targetBot: TelegramBot,
   chatId: number,
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
   await storage.updateTelegramUserByChatId(chatId.toString(), { lastAction: null }).catch(() => {});
-  const { supportUsername } = await resolveStoreBranding(targetBot);
+  const [{ supportUsername }, lang] = await Promise.all([
+    resolveStoreBranding(targetBot),
+    resolveUserLang(chatId, langOverride),
+  ]);
 
   const text = buildText(
-    `{red_dot} <b>Need Help?</b>\n\n` +
-      `Contact our support team for assistance.\n` +
-      `We are here to help 24/7 {support}`,
+    `{red_dot} <b>${escHtml(it(lang, "supp_title"))}</b>\n\n` +
+      `${escHtml(it(lang, "supp_body1"))}\n` +
+      `${escHtml(it(lang, "supp_body2"))} {support}`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Contact Support", null, null, "support", { url: `https://t.me/${supportUsername}` })],
-    [btn("Back", "main_menu", null, "back")],
+    [btn(it(lang, "btn_contact_support"), null, null, "support", { url: `https://t.me/${supportUsername}` })],
+    [btn(it(lang, "btn_back"), "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -706,8 +754,11 @@ export async function sendInsightReferralMenu(
   userId: string,
   messageId?: number,
 ): Promise<void> {
-  const tgUser = await storage.getTelegramUser(userId);
-  const { botUsername } = await resolveStoreBranding(targetBot);
+  const [tgUser, { botUsername }] = await Promise.all([
+    storage.getTelegramUser(userId),
+    resolveStoreBranding(targetBot),
+  ]);
+  const lang = (tgUser as any)?.selectedLanguage || "en";
   const refLink = `https://t.me/${botUsername}?start=ref_${userId}`;
 
   const now = Date.now();
@@ -731,25 +782,23 @@ export async function sendInsightReferralMenu(
   const transferredCents = Math.max(0, totalEarnedCents - availableCents);
 
   const text = buildText(
-    `{laptop_coin} <b>Refer &amp; Earn</b>\n\n` +
-      `{referral_user} Referred (24h): ${ref24h}\n` +
-      `{referral_user} Referred (7d): ${ref7d}\n` +
-      `{referral_user} Referred (Total): ${refTotal}\n\n` +
-      `{moneybag} Total Earned: $${(totalEarnedCents / 100).toFixed(2)}\n` +
-      `{wallet} Available: ${(availableCents / 100).toFixed(2)}\n` +
-      `{check_green} Transferred: ${(transferredCents / 100).toFixed(2)}\n\n` +
-      `<blockquote>Earn 2% of every purchase your referred users make above $2.\n` +
-      `Only first-time users count.\n\n` +
-      `Transfer earnings to wallet anytime.</blockquote>\n` +
-      `{link} <b>Your Referral Link:</b>\n` +
+    `{laptop_coin} <b>${it(lang, "ref_title")}</b>\n\n` +
+      `{referral_user} ${escHtml(it(lang, "ref_24h", { n: ref24h }))}\n` +
+      `{referral_user} ${escHtml(it(lang, "ref_7d", { n: ref7d }))}\n` +
+      `{referral_user} ${escHtml(it(lang, "ref_total", { n: refTotal }))}\n\n` +
+      `{moneybag} ${escHtml(it(lang, "ref_earned", { amt: (totalEarnedCents / 100).toFixed(2) }))}\n` +
+      `{wallet} ${escHtml(it(lang, "ref_available", { amt: (availableCents / 100).toFixed(2) }))}\n` +
+      `{check_green} ${escHtml(it(lang, "ref_transferred", { amt: (transferredCents / 100).toFixed(2) }))}\n\n` +
+      `<blockquote>${escHtml(it(lang, "ref_quote"))}</blockquote>\n` +
+      `{link} <b>${escHtml(it(lang, "ref_link_title"))}</b>\n` +
       `<code>${escHtml(refLink)}</code>`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
-    [btn("Copy Referral Link", null, null, "copy", { copy_text: refLink })],
-    [btn("Transfer to Wallet", "convert_ref_to_bal", null, "transfer_wallet")],
-    [btn("Invite Stats", "insight_invite_stats", null, "stats")],
-    [btn("Back", "main_menu", null, "back")],
+    [btn(it(lang, "btn_copy_ref"), null, null, "copy", { copy_text: refLink })],
+    [btn(it(lang, "btn_transfer_wallet"), "convert_ref_to_bal", null, "transfer_wallet")],
+    [btn(it(lang, "btn_invite_stats"), "insight_invite_stats", null, "stats")],
+    [btn(it(lang, "btn_back"), "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -761,13 +810,17 @@ export async function sendInsightInviteStatsMenu(
   userId: string,
   messageId?: number,
 ): Promise<void> {
-  const userRefs = await db
-    .select()
-    .from(referrals)
-    .where(eq(referrals.referrerTelegramId, userId))
-    .orderBy(desc(referrals.createdAt))
-    .limit(10)
-    .catch(() => [] as any[]);
+  const [tgUser, userRefs] = await Promise.all([
+    storage.getTelegramUser(userId),
+    db
+      .select()
+      .from(referrals)
+      .where(eq(referrals.referrerTelegramId, userId))
+      .orderBy(desc(referrals.createdAt))
+      .limit(10)
+      .catch(() => [] as any[]),
+  ]);
+  const lang = (tgUser as any)?.selectedLanguage || "en";
 
   const confirmed = userRefs.filter((r) => r.status === "confirmed").length;
   const pending = userRefs.filter((r) => r.status !== "confirmed").length;
@@ -776,14 +829,16 @@ export async function sendInsightInviteStatsMenu(
     ? userRefs
         .map(
           (r, i) =>
-            `${i + 1}. User <code>${escHtml(r.referredTelegramId)}</code> · ${r.status === "confirmed" ? "✅ Confirmed" : "⏳ Pending"} ($${((Number(r.rewardAmount) || 0) / 100).toFixed(2)})`,
+            `${i + 1}. <code>${escHtml(r.referredTelegramId)}</code> · ${
+              r.status === "confirmed" ? it(lang, "inv_confirmed") : it(lang, "inv_pending")
+            } ($${((Number(r.rewardAmount) || 0) / 100).toFixed(2)})`,
         )
         .join("\n")
-    : "No invites yet. Share your referral link to start earning!";
+    : escHtml(it(lang, "inv_empty"));
 
   const text = buildText(
-    `{stats} <b>Invite Stats</b>\n\n` +
-      `Confirmed: <b>${confirmed}</b> · Pending: <b>${pending}</b>\n\n` +
+    `{stats} <b>${escHtml(it(lang, "inv_title"))}</b>\n\n` +
+      `${it(lang, "inv_summary", { c: confirmed, p: pending })}\n\n` +
       `<blockquote>${lines}</blockquote>`,
   );
 
@@ -791,7 +846,10 @@ export async function sendInsightInviteStatsMenu(
     targetBot,
     chatId,
     text,
-    [[btn("Refresh", "insight_invite_stats", null, "regen_key")], [btn("Back", "referral_program", null, "back")]],
+    [
+      [btn(it(lang, "btn_refresh"), "insight_invite_stats", null, "regen_key")],
+      [btn(it(lang, "btn_back"), "referral_program", null, "back")],
+    ],
     messageId,
   );
 }
@@ -807,25 +865,26 @@ export async function sendInsightDeveloperApiMenu(
 ): Promise<void> {
   const tgUser = await storage.getTelegramUserByChatId(userId);
   if (!tgUser) {
-    await targetBot.sendMessage(chatId, "⚠️ Please send /start first.").catch(() => {});
+    await targetBot.sendMessage(chatId, it("en", "api_start_first")).catch(() => {});
     return;
   }
+  const lang = (tgUser as any)?.selectedLanguage || "en";
 
   const { apiBaseUrl, apiDocsUrl } = await resolveStoreBranding(targetBot);
   const apiKey = await storage.getApiKeyByTelegramUser(tgUser.id);
 
   if (!apiKey || apiKey.status === "revoked") {
     const text = buildText(
-      `{api_gear} <b>Developer API Dashboard</b>\n\n` +
-        `<blockquote>{key} <b>Status:</b> No active API key yet\n` +
-        `{dollar} <b>Balance:</b> $${((tgUser.balance || 0) / 100).toFixed(2)} USDT\n` +
-        `🌐 <b>Base URL:</b> <code>${escHtml(apiBaseUrl)}</code></blockquote>\n\n` +
-        `Generate your personal API key below to start integrating.`,
+      `{api_gear} <b>${escHtml(it(lang, "api_title"))}</b>\n\n` +
+        `<blockquote>{key} <b>${it(lang, "api_no_key")}\n` +
+        `{dollar} <b>${escHtml(it(lang, "api_bal_label"))}</b> $${((tgUser.balance || 0) / 100).toFixed(2)} USDT\n` +
+        `🌐 <b>${escHtml(it(lang, "api_base_url_label"))}</b> <code>${escHtml(apiBaseUrl)}</code></blockquote>\n\n` +
+        `${escHtml(it(lang, "api_create_prompt"))}`,
     );
     const kb: InsightButtonSpec[][] = [
-      [btn("Create API Key", "create_api_key", "primary", "key")],
-      [btn("API Documentation", null, null, "api_docs", { url: apiDocsUrl })],
-      [btn("Back", "main_menu", null, "back")],
+      [btn(it(lang, "btn_create_api_key"), "create_api_key", "primary", "key")],
+      [btn(it(lang, "btn_api_docs"), null, null, "api_docs", { url: apiDocsUrl })],
+      [btn(it(lang, "btn_back"), "main_menu", null, "back")],
     ];
     await editOrSendInsightScreen(targetBot, chatId, text, kb, messageId);
     return;
@@ -848,32 +907,35 @@ export async function sendInsightDeveloperApiMenu(
   const lastOrderText = apiKey.lastUsedAt
     ? new Date(apiKey.lastUsedAt).toISOString().slice(0, 16).replace("T", " ")
     : "—";
-  const statusDisplay = apiKey.status === "active" ? `{check_status} ACTIVE` : `{red_dot} ${escHtml(apiKey.status.toUpperCase())}`;
+  const statusDisplay =
+    apiKey.status === "active"
+      ? `{check_status} ${escHtml(it(lang, "api_active"))}`
+      : `{red_dot} ${escHtml(apiKey.status.toUpperCase())}`;
 
   const text = buildText(
-    `{api_gear} <b>Developer API Dashboard</b>\n\n` +
+    `{api_gear} <b>${escHtml(it(lang, "api_title"))}</b>\n\n` +
       `<blockquote>` +
-      `{key} <b>Key:</b> <code>${escHtml(apiKey.key)}</code>\n` +
-      `{dollar} <b>Balance:</b> $${((tgUser.balance || 0) / 100).toFixed(2)} USDT\n` +
-      `{stats} <b>Status:</b> ${statusDisplay}\n` +
-      `🌐 <b>Base URL:</b> <code>${escHtml(apiBaseUrl)}</code>` +
+      `{key} <b>${escHtml(it(lang, "api_key_label"))}</b> <code>${escHtml(apiKey.key)}</code>\n` +
+      `{dollar} <b>${escHtml(it(lang, "api_bal_label"))}</b> $${((tgUser.balance || 0) / 100).toFixed(2)} USDT\n` +
+      `{stats} <b>${escHtml(it(lang, "api_status_label"))}</b> ${statusDisplay}\n` +
+      `🌐 <b>${escHtml(it(lang, "api_base_url_label"))}</b> <code>${escHtml(apiBaseUrl)}</code>` +
       `</blockquote>\n\n` +
       `<blockquote>` +
-      `{stats} <b>Today</b> · ${todayOrdersCount} orders · <b>$${todayRevenueUsd}</b>\n` +
-      `{box} <b>All time</b> · ${allTimeOrders} orders\n` +
-      `{hourglass} <b>Last order</b> · ${escHtml(lastOrderText)}` +
+      `{stats} <b>${escHtml(it(lang, "api_today"))}</b> · ${escHtml(it(lang, "api_orders_unit", { n: todayOrdersCount }))} · <b>$${todayRevenueUsd}</b>\n` +
+      `{box} <b>${escHtml(it(lang, "api_all_time"))}</b> · ${escHtml(it(lang, "api_orders_unit", { n: allTimeOrders }))}\n` +
+      `{hourglass} <b>${escHtml(it(lang, "api_last_order"))}</b> · ${escHtml(lastOrderText)}` +
       `</blockquote>`,
   );
 
   const keyboard: InsightButtonSpec[][] = [
     [
-      btn("API Balance", "insight_api_balance", null, "wallet"),
-      btn("API Orders", "insight_api_orders", null, "box"),
+      btn(it(lang, "btn_api_balance"), "insight_api_balance", null, "wallet"),
+      btn(it(lang, "btn_api_orders"), "insight_api_orders", null, "box"),
     ],
-    [btn("My Selling Price", "insight_api_prices", null, "selling_price")],
-    [btn("Regenerate Key", "insight_api_regen", null, "regen_key")],
-    [btn("API Documentation", null, null, "api_docs", { url: apiDocsUrl })],
-    [btn("Back", "main_menu", null, "back")],
+    [btn(it(lang, "btn_selling_price"), "insight_api_prices", null, "selling_price")],
+    [btn(it(lang, "btn_regen_key"), "insight_api_regen", null, "regen_key")],
+    [btn(it(lang, "btn_api_docs"), null, null, "api_docs", { url: apiDocsUrl })],
+    [btn(it(lang, "btn_back"), "main_menu", null, "back")],
   ];
 
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
@@ -887,22 +949,30 @@ export async function sendInsightApiBalanceScreen(
 ): Promise<void> {
   const tgUser = await storage.getTelegramUserByChatId(userId);
   if (!tgUser) return;
+  const lang = (tgUser as any)?.selectedLanguage || "en";
   const apiKey = await storage.getApiKeyByTelegramUser(tgUser.id);
 
   const balUsd = ((tgUser.balance || 0) / 100).toFixed(2);
   const revUsd = (((apiKey?.revenue || 0) as number) / 100).toFixed(2);
   const text = buildText(
-    `{wallet} <b>API Balance</b>\n\n` +
-      `<blockquote>{dollar} <b>Wallet Balance:</b> $${balUsd} USDT\n` +
-      `{stats} <b>API Spent:</b> $${revUsd} USDT\n` +
-      `{key} <b>Status:</b> ${apiKey?.status === "active" ? "{check_status} ACTIVE" : "{red_dot} INACTIVE"}</blockquote>\n\n` +
-      `Your API orders automatically deduct from your main USDT wallet balance.`,
+    `{wallet} <b>${escHtml(it(lang, "api_bal_title"))}</b>\n\n` +
+      `<blockquote>{dollar} <b>${escHtml(it(lang, "api_wallet_bal"))}</b> $${balUsd} USDT\n` +
+      `{stats} <b>${escHtml(it(lang, "api_spent_label"))}</b> $${revUsd} USDT\n` +
+      `{key} <b>${escHtml(it(lang, "api_status_label"))}</b> ${
+        apiKey?.status === "active"
+          ? `{check_status} ${escHtml(it(lang, "api_active"))}`
+          : `{red_dot} INACTIVE`
+      }</blockquote>\n\n` +
+      `${escHtml(it(lang, "api_bal_note"))}`,
   );
   await editOrSendInsightScreen(
     targetBot,
     chatId,
     text,
-    [[btn("Deposit", "add_funds", "success", "wallet")], [btn("Back", "dev_api_menu", null, "back")]],
+    [
+      [btn(it(lang, "btn_deposit"), "add_funds", "success", "wallet")],
+      [btn(it(lang, "btn_back"), "dev_api_menu", null, "back")],
+    ],
     messageId,
   );
 }
@@ -915,6 +985,7 @@ export async function sendInsightApiOrdersScreen(
 ): Promise<void> {
   const tgUser = await storage.getTelegramUserByChatId(userId);
   if (!tgUser) return;
+  const lang = (tgUser as any)?.selectedLanguage || "en";
   const apiKey = await storage.getApiKeyByTelegramUser(tgUser.id);
   const recent = apiKey ? (await storage.getApiKeyOrders(apiKey.id)).slice(0, 10) : [];
 
@@ -926,16 +997,19 @@ export async function sendInsightApiOrdersScreen(
           return `#${o.id} · <b>${escHtml(o.product?.name || "Product")}</b> · $${price} (${escHtml(dt)})`;
         })
         .join("\n")
-    : "No API orders placed yet.";
+    : escHtml(it(lang, "api_no_orders"));
 
   const text = buildText(
-    `{box} <b>Recent API Orders</b>\n\n<blockquote>${body}</blockquote>`,
+    `{box} <b>${escHtml(it(lang, "api_orders_title"))}</b>\n\n<blockquote>${body}</blockquote>`,
   );
   await editOrSendInsightScreen(
     targetBot,
     chatId,
     text,
-    [[btn("Refresh", "insight_api_orders", null, "regen_key")], [btn("Back", "dev_api_menu", null, "back")]],
+    [
+      [btn(it(lang, "btn_refresh"), "insight_api_orders", null, "regen_key")],
+      [btn(it(lang, "btn_back"), "dev_api_menu", null, "back")],
+    ],
     messageId,
   );
 }
@@ -944,13 +1018,17 @@ export async function sendInsightApiSellingPriceScreen(
   targetBot: TelegramBot,
   chatId: number,
   messageId?: number,
+  langOverride?: string,
 ): Promise<void> {
-  const allProducts = await db
-    .select()
-    .from(products)
-    .where(and(eq(products.status, "available"), eq(products.isApiEnabled, true)))
-    .limit(15)
-    .catch(() => [] as any[]);
+  const [allProducts, lang] = await Promise.all([
+    db
+      .select()
+      .from(products)
+      .where(and(eq(products.status, "available"), eq(products.isApiEnabled, true)))
+      .limit(15)
+      .catch(() => [] as any[]),
+    resolveUserLang(chatId, langOverride),
+  ]);
 
   const lines = allProducts.length
     ? allProducts
@@ -959,10 +1037,16 @@ export async function sendInsightApiSellingPriceScreen(
           return `• <b>${escHtml(p.name)}</b> — <code>$${(cents / 100).toFixed(2)} USDT</code>`;
         })
         .join("\n")
-    : "No API-enabled products listed right now.";
+    : escHtml(it(lang, "api_no_products"));
 
   const text = buildText(
-    `{dollar} <b>My Selling Price (API Rates)</b>\n\n<blockquote>${lines}</blockquote>`,
+    `{dollar} <b>${escHtml(it(lang, "api_selling_title"))}</b>\n\n<blockquote>${lines}</blockquote>`,
   );
-  await editOrSendInsightScreen(targetBot, chatId, text, [[btn("Back", "dev_api_menu", null, "back")]], messageId);
+  await editOrSendInsightScreen(
+    targetBot,
+    chatId,
+    text,
+    [[btn(it(lang, "btn_back"), "dev_api_menu", null, "back")]],
+    messageId,
+  );
 }

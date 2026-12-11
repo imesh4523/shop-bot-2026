@@ -77,6 +77,7 @@ import {
   buildText,
   btn,
 } from "./bot-insight-ui";
+import { it } from "./bot-insight-i18n";
 import { initAdminBotController, setMainBotReferenceForAdmin, isAuthorizedAdmin, sendBroadcastAdminMenu, sendAdminMenu, handleAdminCallbackQuery, handleAdminMessage } from "./admin-bot-controller";
 import { 
   processTelegramInspectorTrace, 
@@ -12776,6 +12777,7 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
   }
 
   const tgUser = await storage.getTelegramUser(chatId.toString());
+  const userLang = (tgUser as any)?.selectedLanguage || "en";
   const userCurrency = (tgUser as any)?.selectedCurrency || "USD";
   const priceUSDNum = product.price / 100;
   const { formatted: priceFormatted } = formatPriceInCurrency(priceUSDNum, userCurrency);
@@ -12845,12 +12847,11 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
 
     const outOfStockKb = {
       inline_keyboard: [
-        [{ text: '🔙 Back to Catalog', callback_data: 'buy' }]
+        [{ text: `🔙 ${it(userLang, 'prod_back_catalog')}`, callback_data: 'buy' }]
       ] as any
     };
-    const outMsg = `<tg-emoji emoji-id="5215570077876756627">❌</tg-emoji> <b>Out of Stock</b>\n\n` +
-      `<b>${product.name}</b> is currently out of stock (0 available).\n\n` +
-      `Please check back later or choose another product from the catalog!`;
+    const outMsg = `<tg-emoji emoji-id="5215570077876756627">❌</tg-emoji> <b>${it(userLang, 'prod_out_of_stock')}</b>\n\n` +
+      `<b>${product.name}</b> — ${it(userLang, 'prod_out_of_stock_sub', { name: product.name })}`;
     await sendOrEditScreenWithPhoto(targetBot, chatId, productBannerPath, outMsg, outOfStockKb, messageId);
     return;
   }
@@ -12873,11 +12874,11 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
   const cleanDesc = (product.description || 'Instant automated delivery 24/7 after purchase. Full activation warranty guaranteed.').replace(/[⭐️⭐🌟🛒🛍️📦✨🔥⚡💎👠😎📊💲]/g, '').trim();
 
   const productCaption = `<tg-emoji emoji-id="${productEmojiId}">💎</tg-emoji> <b>${cleanName}</b>\n\n` +
-    `<tg-emoji emoji-id="5201692367437974073">💵</tg-emoji> <b>Price:</b> <b>${priceDisplay}</b>\n\n` +
-    `<tg-emoji emoji-id="5260535596941582167">💬</tg-emoji> <b>Description</b>\n` +
+    `<tg-emoji emoji-id="5201692367437974073">💵</tg-emoji> <b>${it(userLang, 'prod_price')}</b> <b>${priceDisplay}</b>\n\n` +
+    `<tg-emoji emoji-id="5260535596941582167">💬</tg-emoji> <b>${it(userLang, 'prod_desc')}</b>\n` +
     `${cleanDesc}\n\n` +
-    `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>Delivery:</b> <b>Instant Automated</b>\n\n` +
-    `<tg-emoji emoji-id="5850383023572259486">📦</tg-emoji> <b>Stock:</b> <b>${typeof stockCount === 'number' && !isNaN(stockCount) ? stockCount : 0} pcs</b>`;
+    `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>${it(userLang, 'prod_delivery')}</b> <b>${it(userLang, 'prod_instant')}</b>\n\n` +
+    `<tg-emoji emoji-id="5850383023572259486">📦</tg-emoji> <b>${it(userLang, 'prod_stock')}</b> <b>${it(userLang, 'prod_pcs', { q: typeof stockCount === 'number' && !isNaN(stockCount) ? stockCount : 0 })}</b>`;
 
   const inline_keyboard: any[] = [];
 
@@ -12885,7 +12886,7 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
   const row1: any[] = [];
   [1, 2, 3].forEach(qty => {
     if (qty <= stockCount) {
-      row1.push({ text: `${qty} pcs`, callback_data: `buy_qty_${product.id}_${qty}`, style: 'success' });
+      row1.push({ text: it(userLang, 'prod_pcs', { q: qty }), callback_data: `buy_qty_${product.id}_${qty}`, style: 'success' });
     }
   });
   if (row1.length > 0) inline_keyboard.push(row1);
@@ -12894,7 +12895,7 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
   const row2: any[] = [];
   [5, 10, 20].forEach(qty => {
     if (qty <= stockCount) {
-      row2.push({ text: `${qty} pcs`, callback_data: `buy_qty_${product.id}_${qty}`, style: 'success' });
+      row2.push({ text: it(userLang, 'prod_pcs', { q: qty }), callback_data: `buy_qty_${product.id}_${qty}`, style: 'success' });
     }
   });
   if (row2.length > 0) inline_keyboard.push(row2);
@@ -12902,13 +12903,13 @@ const sendProductDetailsScreen = async (targetBot: TelegramBot, chatId: number, 
   // Row 3: Other quantity (only if stockCount > 1)
   if (stockCount > 1) {
     inline_keyboard.push([
-      { text: 'Other quantity', callback_data: `qty_other_${product.id}`, style: 'primary' }
+      { text: it(userLang, 'prod_other_qty'), callback_data: `qty_other_${product.id}`, style: 'primary' }
     ]);
   }
 
   // Row 4: Back button
   inline_keyboard.push([
-    { text: 'Back to Category', callback_data: `cat_${product.type}`, style: 'primary' }
+    { text: it(userLang, 'prod_back_cat'), callback_data: `cat_${product.type}`, style: 'primary', icon_custom_emoji_id: '6165956278221806862' }
   ]);
 
   await sendOrEditScreenWithPhoto(targetBot, chatId, productBannerPath, productCaption, { inline_keyboard }, messageId);
@@ -12955,29 +12956,31 @@ const sendOrderCalculationScreen = async (targetBot: TelegramBot, chatId: number
   }
 
   const tgUser = await storage.getTelegramUser(chatId.toString());
+  const userLang = (tgUser as any)?.selectedLanguage || "en";
   const userCurrency = (tgUser as any)?.selectedCurrency || "USD";
   const totalUSDNum = qty * unitPriceUSD;
   const { formatted: totalFormatted } = formatPriceInCurrency(totalUSDNum, userCurrency);
   const totalDisplay = userCurrency === 'USD' ? `$${totalUSDNum.toFixed(2)} USD` : `${totalFormatted} ($${totalUSDNum.toFixed(2)} USD)`;
 
   const cleanOrderProdName = productName.replace(/[⭐️⭐🌟🛒🛍️📦✨🔥⚡💎👠😎📊💲]/g, '').trim();
+  const orderLang = (tgUser as any)?.selectedLanguage || 'en';
 
-  const orderCaption = `<tg-emoji emoji-id="5850383023572259486">🧾</tg-emoji> <b>Order calculation</b>\n\n` +
-    `<tg-emoji emoji-id="5850383023572259486">📦</tg-emoji> <b>Product:</b> <b>${cleanOrderProdName}</b>\n` +
-    `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>Quantity:</b> <b>${qty} pcs</b>\n` +
-    `<tg-emoji emoji-id="5201692367437974073">💵</tg-emoji> <b>Product total:</b> <b>${totalDisplay}</b>\n\n` +
-    `Choose payment method:`;
+  const orderCaption = `<tg-emoji emoji-id="5850383023572259486">🧾</tg-emoji> <b>${t(orderLang, 'order_calculation')}</b>\n\n` +
+    `<tg-emoji emoji-id="5850383023572259486">📦</tg-emoji> <b>${cleanOrderProdName}</b>\n` +
+    `<tg-emoji emoji-id="5404617696589390973">✨</tg-emoji> <b>${t(orderLang, 'quantity')}:</b> <b>${it(orderLang, 'prod_pcs', { q: qty })}</b>\n` +
+    `<tg-emoji emoji-id="5201692367437974073">💵</tg-emoji> <b>${t(orderLang, 'product_total')}:</b> <b>${totalDisplay}</b>\n\n` +
+    `${t(orderLang, 'choose_payment_method')}`;
 
   const inline_keyboard = [
-    [{ text: 'Enter promo code', callback_data: 'enter_promocode', style: 'primary', icon_custom_emoji_id: '6113971389935391397' }],
+    [{ text: t(orderLang, 'btn_promo_code'), callback_data: 'enter_promocode', style: 'primary', icon_custom_emoji_id: '6113971389935391397' }],
     [{ text: 'CryptoBot', callback_data: `pay_cryptobot_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5361914370068613491' }],
-    [{ text: 'Binance Pay / UID', callback_data: `pay_binance_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5281029063459234079' }],
+    [{ text: 'Binance Pay / UID', callback_data: `pay_binance_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5830054183151080524' }],
     [
-      { text: 'USDT • BEP20', callback_data: `pay_bep20_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5280907155107506256' },
-      { text: 'USDT • TRC20', callback_data: `pay_trc20_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5936189134342199863' }
+      { text: 'USDT • BEP20', callback_data: `pay_bep20_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5829978819359937589' },
+      { text: 'USDT • TRC20', callback_data: `pay_trc20_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5814643080283821212' }
     ],
-    [{ text: 'Pay from balance', callback_data: `pay_bal_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5409048419211682843' }],
-    [{ text: 'Cancel / Back', callback_data: `prod_${productId}`, style: 'danger' }]
+    [{ text: t(orderLang, 'pay_from_balance'), callback_data: `pay_bal_${productId}_${qty}`, style: 'success', icon_custom_emoji_id: '5409048419211682843' }],
+    [{ text: it(orderLang, 'btn_back'), callback_data: `prod_${productId}`, style: 'danger', icon_custom_emoji_id: '6165956278221806862' }]
   ] as any;
 
   const paymentBannerPath = getProductBannerPath(targetProductObj || productName);
@@ -13136,10 +13139,11 @@ const sendMyPurchasesScreen = async (targetBot: TelegramBot, chatId: number, use
       ]);
     }
 
-    const navRow: any[] = [];
+  const ordersLang = (tgUser as any)?.selectedLanguage || 'en';
+  const navRow: any[] = [];
     if (currentPage > 1) {
       navRow.push({
-        text: 'Prev',
+        text: it(ordersLang, 'btn_prev'),
         callback_data: `purchases_page_${currentPage - 1}`,
         style: 'primary',
         icon_custom_emoji_id: '5370615926565641880'
@@ -13147,7 +13151,7 @@ const sendMyPurchasesScreen = async (targetBot: TelegramBot, chatId: number, use
     }
     if (currentPage < totalPages) {
       navRow.push({
-        text: 'Next',
+        text: it(ordersLang, 'btn_next'),
         callback_data: `purchases_page_${currentPage + 1}`,
         style: 'primary',
         icon_custom_emoji_id: '5370628901661842942'
@@ -13178,15 +13182,15 @@ const sendMyPurchasesScreen = async (targetBot: TelegramBot, chatId: number, use
 
   inline_keyboard.push(
     [
-      { text: 'Top up balance', callback_data: 'add_funds', style: 'primary', icon_custom_emoji_id: '5409048419211682843' }
+      { text: it(ordersLang, 'btn_topup_balance'), callback_data: 'add_funds', style: 'primary', icon_custom_emoji_id: '5409048419211682843' }
     ],
     [
-      { text: 'Back', callback_data: 'profile', style: 'primary', icon_custom_emoji_id: '5976535107933050770' }
+      { text: it(ordersLang, 'btn_back'), callback_data: 'profile', style: 'primary', icon_custom_emoji_id: '6165956278221806862' }
     ]
   );
 
-  const ordersCaption = `<tg-emoji emoji-id="5854908544712707500">📦</tg-emoji> <b>My Purchases</b> <code>(Page ${page})</code>\n\n` +
-    `Click on any purchase to view credentials or download TXT:`;
+  const ordersCaption = `<tg-emoji emoji-id="5854908544712707500">📦</tg-emoji> <b>${it(ordersLang, 'orders_title')}</b> <code>(${it(ordersLang, 'orders_page', { p: page })})</code>\n\n` +
+    `${it(ordersLang, 'orders_sub')}`;
 
   const ordersBannerPath = path.join(process.cwd(), "public", "imesh_cloudbot_orders_banner.png");
   await sendOrEditScreenWithPhoto(targetBot, chatId, ordersBannerPath, ordersCaption, { inline_keyboard }, messageId);
@@ -15443,15 +15447,16 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
       }
 
       if (data === 'insight_dep_custom') {
+        const uLang = (tgUser as any)?.selectedLanguage || 'en';
         await storage.updateTelegramUserByChatId(userId, {
           lastAction: 'awaiting_insight_deposit_amount',
           lastMessageId: msgId,
         });
         tgUserFastCache.delete(userId);
         const prompt = buildText(
-          `{moneybag} <b>Enter Custom Deposit Amount</b>\n\nPlease reply in chat with the amount in USD you want to deposit (e.g. <code>12.50</code>):`,
+          `{moneybag} <b>${it(uLang, 'dep_custom_title')}</b>\n\n${it(uLang, 'dep_custom_sub')}`,
         );
-        await editOrSendInsightScreen(targetBot, chatId, prompt, [[btn('Back', 'add_funds', null, 'back')]], msgId);
+        await editOrSendInsightScreen(targetBot, chatId, prompt, [[btn(it(uLang, 'btn_back'), 'add_funds', null, 'back')]], msgId);
         return;
       }
 
@@ -15511,16 +15516,18 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         }
         const { fullKey, keyHash, keyHint } = generateApiKey();
         await storage.createApiKey(tgUser.id, fullKey, keyHash, keyHint);
+        const uLang = (tgUser as any)?.selectedLanguage || 'en';
         if (query.id) {
-          await targetBot.answerCallbackQuery(query.id, { text: "✅ API key regenerated!", show_alert: false }).catch(() => {});
+          await targetBot.answerCallbackQuery(query.id, { text: it(uLang, 'api_regen_toast'), show_alert: false }).catch(() => {});
         }
         await sendInsightDeveloperApiMenu(targetBot, chatId, userId, msgId);
         return;
       }
 
       if (data === 'insight_copy_fallback') {
+        const uLang = (tgUser as any)?.selectedLanguage || 'en';
         if (query.id) {
-          await targetBot.answerCallbackQuery(query.id, { text: "Tap and hold the monospace link above to copy it!", show_alert: true }).catch(() => {});
+          await targetBot.answerCallbackQuery(query.id, { text: it(uLang, 'copy_fallback_toast'), show_alert: true }).catch(() => {});
         }
         return;
       }
@@ -15810,6 +15817,9 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         const lang = data.substring(9);
         await storage.updateTelegramUser(tgUser.id, { selectedLanguage: lang } as any);
         tgUserFastCache.delete(userId);
+        if (query.id && (await isInsightUiTheme())) {
+          await targetBot.answerCallbackQuery(query.id, { text: it(lang, 'lang_switched'), show_alert: false }).catch(() => {});
+        }
         await sendLanguageScreen(targetBot, chatId, userId, msgId);
         return;
       }
@@ -20781,9 +20791,10 @@ async function processAntiSpamCheck(targetBot: TelegramBot, userId: string, chat
         } catch {}
 
         if (isNaN(amount) || amount < 1 || amount > 100000) {
+          const uLang = (tgUser as any)?.selectedLanguage || 'en';
           await targetBot.sendMessage(
             chatId,
-            '❌ Invalid amount. Please enter a number between $1 and $100,000.',
+            it(uLang, 'dep_invalid_amount'),
           ).catch(() => {});
           return;
         }
