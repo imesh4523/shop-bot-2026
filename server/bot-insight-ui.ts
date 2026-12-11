@@ -45,6 +45,15 @@ export const EMOJI = {
   selling_price: { id: "5893365462837760511", fallback: "💱" },
   regen_key: { id: "5893368370530621889", fallback: "🔄" },
   api_docs: { id: "5902432207519093015", fallback: "📖" },
+  user_profile: { id: "5902335789798265487", fallback: "👥" },
+  language: { id: "5834537802590589490", fallback: "🌐" },
+  flag_en: { id: "5224321781321442532", fallback: "🇺🇸" },
+  flag_vi: { id: "5222359651282071925", fallback: "🇻🇳" },
+  flag_zh: { id: "5224435456220868088", fallback: "🇨🇳" },
+  flag_id: { id: "5224405893960969756", fallback: "🇮🇩" },
+  flag_es: { id: "5222024776976970940", fallback: "🇪🇸" },
+  flag_ru: { id: "5449408995691341691", fallback: "🇷🇺" },
+  flag_ar: { id: "5202079966761590204", fallback: "🇸🇦" },
 } as const;
 
 export type EmojiKey = keyof typeof EMOJI;
@@ -494,7 +503,7 @@ export async function sendInsightProfileMenu(
     : new Date().toISOString().slice(0, 10);
 
   const formattedText = buildText(
-    `{link} <b>User profile</b>\n\n` +
+    `{user_profile} <b>User profile</b>\n\n` +
       `{id_at} ID: <code>{uid}</code>\n` +
       `{moneybag} Balance: $${balance} USDT\n` +
       `{calendar} Joined: {joined}`,
@@ -508,7 +517,7 @@ export async function sendInsightProfileMenu(
     [btn("My Stats", "insight_stats", null, "stats")],
     [btn("Notifications", "insight_notifications", null, "bell")],
     [btn("My Orders", "purchase_history", null, "box")],
-    [btn("Language", "change_language", null, "link")],
+    [btn("Language", "change_language", null, "language")],
     [btn("Back", "main_menu", null, "back")],
   ];
 
@@ -637,25 +646,26 @@ export async function sendInsightLanguageMenu(
   const currLang = ((tgUser as any)?.selectedLanguage || "en") as Language;
   const currName = SUPPORTED_LANGUAGES[currLang]?.nativeName || "English";
 
-  const text =
-    `<b>Select Your Language</b>\n\n` +
-    `Choose your preferred language below:\n` +
-    `<i>Current: ${escHtml(currName)}</i>`;
+  const text = buildText(
+    `{language} <b>Select Your Language</b>\n\n` +
+      `Choose your preferred language below:\n` +
+      `<i>Current: ${escHtml(currName)}</i>`,
+  );
 
   const keyboard: InsightButtonSpec[][] = [
     [
-      btn(currLang === "en" ? "🇺🇸 English ✓" : "🇺🇸 English", "set_lang_en"),
-      btn(currLang === "vi" ? "🇻🇳 Tiếng Việt ✓" : "🇻🇳 Tiếng Việt", "set_lang_vi"),
+      btn(currLang === "en" ? "English ✓" : "English", "set_lang_en", null, "flag_en"),
+      btn(currLang === "vi" ? "Tiếng Việt ✓" : "Tiếng Việt", "set_lang_vi", null, "flag_vi"),
     ],
     [
-      btn(currLang === "zh" ? "🇨🇳 中文 ✓" : "🇨🇳 中文", "set_lang_zh"),
-      btn(currLang === "id" ? "🇮🇩 Indonesia ✓" : "🇮🇩 Indonesia", "set_lang_id"),
+      btn(currLang === "zh" ? "中文 ✓" : "中文", "set_lang_zh", null, "flag_zh"),
+      btn(currLang === "id" ? "Indonesia ✓" : "Indonesia", "set_lang_id", null, "flag_id"),
     ],
     [
-      btn(currLang === "es" ? "🇪🇸 Español ✓" : "🇪🇸 Español", "set_lang_es"),
-      btn(currLang === "ru" ? "🇷🇺 Русский ✓" : "🇷🇺 Русский", "set_lang_ru"),
+      btn(currLang === "es" ? "Español ✓" : "Español", "set_lang_es", null, "flag_es"),
+      btn(currLang === "ru" ? "Русский ✓" : "Русский", "set_lang_ru", null, "flag_ru"),
     ],
-    [btn(currLang === "ar" ? "🇸🇦 العربية ✓" : "🇸🇦 العربية", "set_lang_ar")],
+    [btn(currLang === "ar" ? "العربية ✓" : "العربية", "set_lang_ar", null, "flag_ar")],
     [btn("Back", "profile", null, "back")],
   ];
 
