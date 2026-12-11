@@ -301,10 +301,15 @@ export async function sendInsightMainMenu(
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
 
+function normalizeCategoryLabel(rawType: unknown): string {
+  const clean = String(rawType || "Other").replace(/\s+/g, " ").trim() || "Other";
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
 /**
  * [2] SHOP — Available Products :
- * Categories with 2+ products -> 2-column grid "Category (N)"
- * Standalone categories (1 product) -> single row "Name — $price (Stock: N)"
+ * Groups ALL active Telegram products by main category in a clean 2-column grid:
+ * "Category (N)" — tapping any category opens its sub-items inside sendInsightCategoryMenu.
  */
 export async function sendInsightShopMenu(
   targetBot: TelegramBot,
@@ -319,7 +324,7 @@ export async function sendInsightShopMenu(
   ]);
   const showOutOfStock = showOutOfStockSetting?.value === "true";
 
-  const visibleByCat = new Map<string, any[]>();
+  const visibleByCat = new Map<string, { label: string; items: any[] }>();
   for (const p of catalogData.products) {
     if (p.status !== "available") continue;
     if ((p as any).showOnTelegram === false) continue;
@@ -335,40 +340,26 @@ export async function sendInsightShopMenu(
       continue;
     }
 
-    const cat = String(p.type || "Other").trim() || "Other";
-    const list = visibleByCat.get(cat) || [];
-    list.push({ product: p, stock, preQuota });
-    visibleByCat.set(cat, list);
+    const label = normalizeCategoryLabel(p.type);
+    const key = label.toLowerCase();
+    const entry = visibleByCat.get(key) || { label, items: [] };
+    entry.items.push({ product: p, stock, preQuota });
+    visibleByCat.set(key, entry);
   }
 
   const categoryButtons: InsightButtonSpec[] = [];
-  const singleProductRows: InsightButtonSpec[][] = [];
-
-  for (const [cat, items] of visibleByCat.entries()) {
-    if (items.length >= 2) {
-      const catEmoji = getCategoryEmojiId(cat, items[0]?.product?.customEmojiId);
-      categoryButtons.push(btn(`${cat} (${items.length})`, `cat_${cat}`, null, catEmoji));
-    } else if (items.length === 1) {
-      const { product: p, stock, preQuota } = items[0];
-      const priceUsd = (p.price / 100) % 1 === 0 ? (p.price / 100).toFixed(0) : (p.price / 100).toFixed(2);
-      const stockLabel =
-        stock > 0
-          ? it(lang, "shop_stock", { n: stock })
-          : preQuota > 0
-            ? it(lang, "shop_preorder", { n: preQuota })
-            : it(lang, "shop_stock", { n: 0 });
-      const prodEmoji = getCategoryEmojiId(cat, p.customEmojiId);
-      singleProductRows.push([
-        btn(`${p.name} — $${priceUsd} (${stockLabel})`, `prod_${p.id}`, null, prodEmoji),
-      ]);
-    }
+  for (const { label, items } of visibleByCat.values()) {
+    const catEmoji = getCategoryEmojiId(label, items[0]?.product?.customEmojiId);
+    const cbData = Buffer.byteLength(`cat_${label}`, "utf8") <= 64
+      ? `cat_${label}`
+      : `cat_${label.slice(0, 50)}`;
+    categoryButtons.push(btn(`${label} (${items.length})`, cbData, null, catEmoji));
   }
 
   const keyboard: InsightButtonSpec[][] = [];
   for (let i = 0; i < categoryButtons.length; i += 2) {
     keyboard.push(categoryButtons.slice(i, i + 2));
   }
-  keyboard.push(...singleProductRows);
 
   if (keyboard.length === 0) {
     keyboard.push([btn(it(lang, "shop_no_products"), "insight_shop_refresh")]);
@@ -398,10 +389,15 @@ export async function sendInsightCategoryMenu(
     resolveUserLang(chatId, langOverride),
   ]);
   const showOutOfStock = showOutOfStockSetting?.value === "true";
+  const targetNorm = normalizeCategoryLabel(category).toLowerCase();
   const keyboard: InsightButtonSpec[][] = [];
+  const summaryLines: string[] = [];
 
   for (const p of catalogData.products) {
-    if (p.type !== category || p.status !== "available" || (p as any).showOnTelegram === false) continue;
+    const prodCatNorm = normalizeCategoryLabel(p.type).toLowerCase();
+    if ((prodCatNorm !== targetNorm && !prodCatNorm.startsWith(targetNorm)) || p.status !== "available" || (p as any).showOnTelegram === false) {
+      continue;
+    }
     const stock = catalogData.credCounts.get(p.id) || 0;
     const preQuota =
       p.isPreorderEnabled || (p.preorderQuota && p.preorderQuota > 0)
@@ -421,6 +417,7 @@ export async function sendInsightCategoryMenu(
           ? it(lang, "shop_preorder", { n: preQuota })
           : it(lang, "shop_stock", { n: 0 });
     const prodEmoji = getCategoryEmojiId(category, p.customEmojiId);
+    summaryLines.push(`• <b>${escHtml(p.name)}</b> — <code>$${priceUsd}</code> (${escHtml(stockLabel)})`);
     keyboard.push([
       btn(`${p.name} — $${priceUsd} (${stockLabel})`, `prod_${p.id}`, null, prodEmoji),
     ]);
@@ -434,7 +431,9 @@ export async function sendInsightCategoryMenu(
     btn(it(lang, "btn_back"), "buy", null, "back"),
   ]);
 
-  const text = buildText(`{box} <b>{cat}</b>\n\n${escHtml(it(lang, "cat_select_sub"))}`, { cat: escHtml(category) });
+  const quoteSection = summaryLines.length ? `<blockquote>${summaryLines.join("\n")}</blockquote>\n\n` : "";
+  const displayCat = normalizeCategoryLabel(category);
+  const text = buildText(`{box} <b>{cat}</b>\n\n${quoteSection}${escHtml(it(lang, "cat_select_sub"))}`, { cat: escHtml(displayCat) });
   await editOrSendInsightScreen(targetBot, chatId, text, keyboard, messageId);
 }
 
