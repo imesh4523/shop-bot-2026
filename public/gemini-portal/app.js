@@ -2505,7 +2505,7 @@ function localTime(v) {
 }
 /* what a card shows, minus its "updated" time (a poll that only moves that time patches the text, no rebuild) */
 function coreSig(x, ctx) {
-  return [x.state, x.queue, mkey(x.note), mkey(x.msg), x.charged, x.refunded, x.cancellable, x._fresh ? 1 : 0,
+  return [x.state, x.queue, x.queue_total, x.eta_min_minutes, x.eta_max_minutes, mkey(x.note), mkey(x.msg), x.charged, x.refunded, x.cancellable, x._fresh ? 1 : 0,
     x._hint || '', canRetry(x, ctx) ? 1 : 0, ctx && ctx.key ? 1 : 0, (x.steps || []).map(s => s.k + ':' + s.s).join(',')].join('|');
 }
 /* bring a card in the page up to date; returns the card that is in the page afterwards */
@@ -2553,6 +2553,18 @@ function failNote(note, x) {
   return mk('div', { class: 'note-row is-err' }, svg(I.x), txt);
 }
 const lastQueue = new Map();                              // order id -> its last known place in the queue
+function formatEtaText(x) {
+  if (!x) return '';
+  const mn = x.eta_min_minutes != null && Number.isFinite(Number(x.eta_min_minutes)) ? Math.max(0, Math.round(Number(x.eta_min_minutes))) : null;
+  const mx = x.eta_max_minutes != null && Number.isFinite(Number(x.eta_max_minutes)) ? Math.max(0, Math.round(Number(x.eta_max_minutes))) : null;
+  if (mn != null && mx != null) {
+    if (mn === mx) return t('eta_single', { n: count(mn) });
+    return t('eta_range', { min: count(Math.min(mn, mx)), max: count(Math.max(mn, mx)) });
+  }
+  if (mn != null) return t('eta_single', { n: count(mn) });
+  if (mx != null) return t('eta_single', { n: count(mx) });
+  return '';
+}
 function taskCard(x, ctx = {}) {
   const st = STATUS[x.state] || { k: '', tone: 'cancel' };
   const label = st.k ? t(st.k) : msgText(x.label, t('st_unknown'));
@@ -2563,6 +2575,7 @@ function taskCard(x, ctx = {}) {
   // 4 Dec: while it is being activated the service's own page says "do not sign in manually" - the same here (the
   // guide's own line), in the slot under the progress bar
   const activeMsg = msgText(x.note, '') || (RUNNING.has(x.state) ? t('gd_r7') : '');
+  const etaTxt = (x.state === 'queued' || RUNNING.has(x.state)) ? formatEtaText(x) : '';
   const body = [];                                       // no result link is ever shown to customers (owner, 22 Nov)
 
   if (x.state === 'queued') {
@@ -2575,7 +2588,7 @@ function taskCard(x, ctx = {}) {
     else q = lastQueue.get(x.id) || 0;
     const qtxt = x._fresh ? t('q_submitted') : (q > 0 ? t('q_ahead', { n: count(q - 1) }) : t('q_in'));
     // queued: the Queue symbol (hourglass) runs beside the words; running: the Processing symbol (loading circle)
-    body.push(mk('div', { class: 'note-row is-q' }, symLive('hg') || svg(I.clock), mk('span', { text: qtxt }), mk('span', { class: 'mono note-tag', text: t('q_autostart') })));
+    body.push(mk('div', { class: 'note-row is-q' }, symLive('hg') || svg(I.clock), mk('span', { text: qtxt }), mk('span', { class: 'mono note-tag', text: etaTxt || t('q_autostart') })));
   } else if (x.state === '_load') {
     body.push(mk('div', { class: 'note-row is-q' }, mk('span', { class: 'spin' }), mk('span', { text: t('k_checking') })));
   } else if (RUNNING.has(x.state) && prog) {
@@ -2583,11 +2596,11 @@ function taskCard(x, ctx = {}) {
       mk('div', { class: 'prog__row' },
         mk('span', { class: 'prog__now' }, symLive('lc'),
           mk('span', { class: 'prog__step' }, mk('b', { class: 'mono', text: `${prog.idx}/${prog.total}` }), ' ' + prog.label)),
-        mk('span', { class: 'mono', text: prog.pct + '%' })),
+        mk('span', { class: 'mono', text: etaTxt ? `${etaTxt} · ${prog.pct}%` : prog.pct + '%' })),
       mk('div', { class: 'prog__bar' }, mk('i', { data: { p: String(prog.pct / 100) } })),
       activeMsg ? mk('div', { class: 'prog__msg', text: activeMsg }) : null));
   } else if (RUNNING.has(x.state)) {
-    body.push(mk('div', { class: 'note-row is-run' }, symLive('lc') || mk('span', { class: 'spin' }), mk('span', { text: activeMsg || label })));
+    body.push(mk('div', { class: 'note-row is-run' }, symLive('lc') || mk('span', { class: 'spin' }), mk('span', { text: activeMsg || label }), etaTxt ? mk('span', { class: 'mono note-tag', text: etaTxt }) : null));
   } else if (x.state === 'activated') {
     body.push(mk('div', { class: 'result-ok' }, svg(I.done), mk('span', { text: t('k_active_now') })));
   }

@@ -15,8 +15,9 @@ import { eq, desc, and, or, ilike, inArray, sql } from "drizzle-orm";
 import { encryptSensitive, decryptSensitive, isEncrypted } from "./crypto-vault";
 import { sendAdminPushNotification } from "./push-notifications";
 
-const DEFAULT_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
-const DEFAULT_LINK_IDLE_LIMIT_SECONDS = 48 * 3600; // 48 hours idle validity window
+export const DEFAULT_GEMINI_API_BASE = "https://bullshit.services/api/v1/gemini-3m";
+export const LEGACY_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
+const DEFAULT_LINK_IDLE_LIMIT_SECONDS = 24 * 3600; // 24 hours idle validity window
 const ACTIVE_TASK_STATUSES = ["pending", "running", "queued", "unknown"];
 const GEMINI_PEPPER =
   process.env.MASTER_ENCRYPTION_KEY ||
@@ -315,6 +316,9 @@ export function mapTaskToPortalJson(task: GeminiTaskRow) {
     charged: task.charged ?? 1,
     refunded: task.refunded ? 1 : 0,
     cancellable: portalState === "queued",
+    queue_total: task.queueTotal ?? null,
+    eta_min_minutes: task.etaMinMinutes ?? null,
+    eta_max_minutes: task.etaMaxMinutes ?? null,
     created: formatPortalTimestamp(task.createdAt),
     updated: formatPortalTimestamp(task.updatedAt),
   };
@@ -409,6 +413,8 @@ export class GeminiService {
           charged INTEGER NOT NULL DEFAULT 1,
           queue_position INTEGER,
           queue_total INTEGER,
+          eta_min_minutes INTEGER,
+          eta_max_minutes INTEGER,
           last_synced_at TIMESTAMP,
           created_at TIMESTAMP DEFAULT NOW(),
           updated_at TIMESTAMP DEFAULT NOW()
@@ -441,6 +447,8 @@ export class GeminiService {
         ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_limit_seconds INTEGER;
         ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_elapsed_seconds INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_clock_started_at TIMESTAMP;
+        ALTER TABLE gemini_tasks ADD COLUMN IF NOT EXISTS eta_min_minutes INTEGER;
+        ALTER TABLE gemini_tasks ADD COLUMN IF NOT EXISTS eta_max_minutes INTEGER;
       `);
       this.tablesEnsured = true;
     } catch (err: any) {
@@ -825,12 +833,71 @@ export class GeminiService {
         return snap;
       }
 
+      let upstreamMaintenance = false;
+      let upstreamNoticeText = "";
+
+      // New provider supports unauthenticated GET /maintenance with live queue & maintenance reason.
+      // Legacy provider (subcription.online) returns 404 on /maintenance and falls back to /queue + probeReferenceStatus.
+      let maintenanceSupported = false;
+      try {
+        const mRes = await this.upstreamRequest("GET", "/maintenance", { timeoutMs: 4000 });
+        if (mRes.data && typeof mRes.data === "object" && (mRes.data.queue || mRes.data.maintenance)) {
+          maintenanceSupported = true;
+          upstreamMaintenance = Boolean(mRes.data.maintenance?.enabled);
+          upstreamNoticeText = upstreamMaintenance ? String(mRes.data.maintenance?.reason || "").trim() : "";
+          if (mRes.data.queue && typeof mRes.data.queue === "object") {
+            const qData: GeminiQueueInfo = {
+              queued: Number(mRes.data.queue.queued ?? 0),
+              subscribing: Number(mRes.data.queue.subscribing ?? 0),
+              updated_at: mRes.data.queue.updated_at ? Number(mRes.data.queue.updated_at) : Math.floor(now / 1000),
+            };
+            cachedQueue = { data: qData, fetchedAt: Date.now() };
+            refMissStreak = 0;
+            const snap = {
+              httpStatus: 200,
+              payload: buildOkPayload({
+                maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
+                notice: cfg.noticeText
+                  ? { code: "other", vars: { text: cfg.noticeText } }
+                  : upstreamNoticeText
+                    ? { code: "other", vars: { text: upstreamNoticeText } }
+                    : null,
+                queue: { waiting: qData.queued, processing: qData.subscribing },
+              }),
+              fetchedAt: Date.now(),
+            };
+            warmPortalStatus = snap;
+            return snap;
+          }
+        }
+      } catch (err: any) {
+        if (!(err instanceof UpstreamApiError && err.status === 404)) {
+          if (
+            err instanceof UpstreamApiError &&
+            (err.errorCode === "maintenance" || err.errorCode === "upstream_unavailable" || err.status >= 500)
+          ) {
+            cachedQueue = { data: null, fetchedAt: Date.now() };
+            const snap = {
+              httpStatus: 503,
+              payload: { error: "unavailable", msg: { code: "unavailable" }, christmas: christmasEnabled },
+              fetchedAt: Date.now(),
+            };
+            warmPortalStatus = snap;
+            return snap;
+          }
+        }
+      }
+
       const cdk = await this.getAnyActivePartnerCdk().catch(() => null);
-      let subcriptionOnlineUp = false;
+      let subcriptionOnlineUp = maintenanceSupported;
 
       if (cdk) {
         try {
           const r = await this.upstreamRequest("GET", "/queue", { cdk, timeoutMs: 4000 });
+          if (r.data?.maintenance?.enabled) {
+            upstreamMaintenance = true;
+            upstreamNoticeText = String(r.data.maintenance?.reason || "").trim();
+          }
           if (r.data?.queue && typeof r.data.queue === "object") {
             const qData: GeminiQueueInfo = {
               queued: Number(r.data.queue.queued ?? 0),
@@ -841,7 +908,15 @@ export class GeminiService {
             refMissStreak = 0;
             const snap = {
               httpStatus: 200,
-              payload: buildOkPayload({ queue: { waiting: qData.queued, processing: qData.subscribing } }),
+              payload: buildOkPayload({
+                maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
+                notice: cfg.noticeText
+                  ? { code: "other", vars: { text: cfg.noticeText } }
+                  : upstreamNoticeText
+                    ? { code: "other", vars: { text: upstreamNoticeText } }
+                    : null,
+                queue: { waiting: qData.queued, processing: qData.subscribing },
+              }),
               fetchedAt: Date.now(),
             };
             warmPortalStatus = snap;
@@ -862,9 +937,9 @@ export class GeminiService {
             return snap;
           }
         }
-      } else {
-        // Even before a Partner Key is stored, probe Partner API /queue directly:
-        // 401 invalid_cdk proves subcription.online is ONLINE; 503/5xx/network proves upstream maintenance.
+      } else if (!maintenanceSupported) {
+        // Legacy provider fallback before a Partner Key is stored: probe Partner API /queue directly:
+        // 401 invalid_cdk proves upstream is ONLINE; 503/5xx/network proves upstream maintenance.
         try {
           await this.upstreamRequest("GET", "/queue", { timeoutMs: 3500 });
           subcriptionOnlineUp = true;
@@ -887,33 +962,62 @@ export class GeminiService {
         }
       }
 
-      const ref = await this.probeReferenceStatus();
-      if (ref.ok) {
-        refMissStreak = 0;
-        const j = ref.data;
-        let qObj: { waiting: number; processing: number } | null = null;
-        if (j.queue && typeof j.queue === "object" && j.queue.waiting != null) {
-          qObj = {
-            waiting: Number(j.queue.waiting ?? 0),
-            processing: Number(j.queue.processing ?? 0),
-          };
-          cachedQueue = {
-            data: { queued: qObj.waiting, subscribing: qObj.processing, updated_at: Math.floor(Date.now() / 1000) },
+      if (cfg.apiBaseUrl.includes("subcription.online")) {
+        const ref = await this.probeReferenceStatus();
+        if (ref.ok) {
+          refMissStreak = 0;
+          const j = ref.data;
+          let qObj: { waiting: number; processing: number } | null = null;
+          if (j.queue && typeof j.queue === "object" && j.queue.waiting != null) {
+            qObj = {
+              waiting: Number(j.queue.waiting ?? 0),
+              processing: Number(j.queue.processing ?? 0),
+            };
+            cachedQueue = {
+              data: { queued: qObj.waiting, subscribing: qObj.processing, updated_at: Math.floor(Date.now() / 1000) },
+              fetchedAt: Date.now(),
+            };
+          } else {
+            const local = await this.getLocalActiveQueueCounts();
+            cachedQueue = { data: local, fetchedAt: Date.now() };
+            qObj = { waiting: local.queued, processing: local.subscribing };
+          }
+          const snap = {
+            httpStatus: 200,
+            payload: buildOkPayload({
+              maintenance: Boolean(cfg.maintenance || j.maintenance),
+              accepting: cfg.accepting && j.accepting !== false,
+              notice: cfg.noticeText ? { code: "other", vars: { text: cfg.noticeText } } : j.notice ?? null,
+              notice_id: cfg.noticeId || j.notice_id || null,
+              queue: qObj,
+            }),
             fetchedAt: Date.now(),
           };
-        } else {
-          const local = await this.getLocalActiveQueueCounts();
-          cachedQueue = { data: local, fetchedAt: Date.now() };
-          qObj = { waiting: local.queued, processing: local.subscribing };
+          warmPortalStatus = snap;
+          return snap;
         }
+        if (ref.status === 503 || ref.status === 502) {
+          cachedQueue = { data: null, fetchedAt: Date.now() };
+          const snap = {
+            httpStatus: 503,
+            payload: { error: "unavailable", msg: { code: "unavailable" }, christmas: christmasEnabled },
+            fetchedAt: Date.now(),
+          };
+          warmPortalStatus = snap;
+          return snap;
+        }
+      }
+
+      // Partner API responded ONLINE -> stay operational & auto-sync
+      if (subcriptionOnlineUp) {
+        refMissStreak = 0;
+        const local = await this.getLocalActiveQueueCounts();
+        cachedQueue = { data: local, fetchedAt: Date.now() };
         const snap = {
           httpStatus: 200,
           payload: buildOkPayload({
-            maintenance: Boolean(cfg.maintenance || j.maintenance),
-            accepting: cfg.accepting && j.accepting !== false,
-            notice: cfg.noticeText ? { code: "other", vars: { text: cfg.noticeText } } : j.notice ?? null,
-            notice_id: cfg.noticeId || j.notice_id || null,
-            queue: qObj,
+            maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
+            queue: { waiting: local.queued, processing: local.subscribing },
           }),
           fetchedAt: Date.now(),
         };
@@ -921,22 +1025,7 @@ export class GeminiService {
         return snap;
       }
 
-      // Partner API subcription.online responded ONLINE (401 valid key check) -> stay operational & auto-sync
-      if (subcriptionOnlineUp) {
-        refMissStreak = 0;
-        const local = await this.getLocalActiveQueueCounts();
-        cachedQueue = { data: local, fetchedAt: Date.now() };
-        const snap = {
-          httpStatus: 200,
-          payload: buildOkPayload({ queue: { waiting: local.queued, processing: local.subscribing } }),
-          fetchedAt: Date.now(),
-        };
-        warmPortalStatus = snap;
-        return snap;
-      }
-
-      // Reference endpoint returned 503 (or failed repeatedly) -> reflect real upstream Service issue
-      if (ref.status === 503 || ref.status === 502 || ++refMissStreak >= 2) {
+      if (++refMissStreak >= 2) {
         cachedQueue = { data: null, fetchedAt: Date.now() };
         const snap = {
           httpStatus: 503,
@@ -1016,12 +1105,122 @@ export class GeminiService {
     return queueInFlight;
   }
 
+  private static async syncUpstreamTaskRows(
+    keyHash: string,
+    keyMask: string,
+    partnerKeyId: number | null,
+    tasks: any[],
+  ): Promise<void> {
+    if (!Array.isArray(tasks) || !tasks.length) return;
+    for (const ut of tasks) {
+      const upstreamId = Number(ut?.task_id);
+      if (!Number.isFinite(upstreamId) || upstreamId <= 0) continue;
+      const nextStatus = String(ut.status || "pending");
+      const isTerminal = ["success", "failed", "cancelled"].includes(nextStatus.toLowerCase());
+      try {
+        const [existing] = await db
+          .select()
+          .from(geminiTasks)
+          .where(
+            and(
+              eq(geminiTasks.upstreamTaskId, upstreamId),
+              eq(geminiTasks.keyHash, keyHash),
+            ),
+          )
+          .limit(1);
+
+        if (existing) {
+          const [updated] = await db
+            .update(geminiTasks)
+            .set({
+              status: nextStatus,
+              statusText: ut.message ?? ut.status_text ?? existing.statusText,
+              errorCode: ut.error_code ?? existing.errorCode,
+              queuePosition: ut.queue_position ?? (isTerminal ? null : existing.queuePosition),
+              queueTotal: ut.queue_total ?? existing.queueTotal,
+              etaMinMinutes: isTerminal ? null : (ut.eta_min_minutes ?? existing.etaMinMinutes),
+              etaMaxMinutes: isTerminal ? null : (ut.eta_max_minutes ?? existing.etaMaxMinutes),
+              lastSyncedAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(geminiTasks.id, existing.id))
+            .returning();
+          if (ut.refunded) {
+            await this.applyTerminalRefundIfFailedOrCancelled(updated, ut.refunded, null);
+          }
+          void this.notifyGeminiTaskResult(existing.status, updated);
+        }
+      } catch {
+        // non-fatal sync helper
+      }
+    }
+  }
+
+  public static async checkKeyUpstream(cdk: string, refresh = true): Promise<{
+    product: string;
+    total_uses: number;
+    used_uses: number;
+    remaining_uses: number;
+    disabled: boolean;
+    redeemable: boolean;
+    maintenance?: { enabled: boolean; reason?: string };
+    queue?: GeminiQueueInfo;
+    tasks: any[];
+  }> {
+    const clean = normalizeKeyInput(cdk);
+    const now = Date.now();
+    let resData: any = null;
+    try {
+      const res = await this.upstreamRequest("POST", "/check", {
+        cdk: clean,
+        body: { refresh },
+        timeoutMs: 12000,
+      });
+      resData = res.data;
+    } catch (err: any) {
+      if (err instanceof UpstreamApiError && err.status === 404) {
+        const bal = await this.upstreamRequest("GET", "/balance", { cdk: clean, timeoutMs: 12000 });
+        resData = bal.data;
+      } else {
+        throw err;
+      }
+    }
+
+    if (resData?.queue) {
+      cachedQueue = {
+        data: {
+          queued: Number(resData.queue.queued ?? 0),
+          subscribing: Number(resData.queue.subscribing ?? 0),
+          updated_at: Number(resData.queue.updated_at || Math.floor(now / 1000)),
+        },
+        fetchedAt: now,
+      };
+    }
+
+    const payload = {
+      product: String(resData?.product || "gemini_3_months"),
+      total_uses: Number(resData?.total_uses ?? 0),
+      used_uses: Number(resData?.used_uses ?? 0),
+      remaining_uses: Number(resData?.remaining_uses ?? 0),
+      disabled: Boolean(resData?.disabled),
+      redeemable: resData?.redeemable !== false && !resData?.disabled,
+      maintenance: resData?.maintenance,
+      queue: resData?.queue,
+      tasks: Array.isArray(resData?.tasks) ? resData.tasks : [],
+    };
+    cachedBalanceMap.set(hashGeminiKey(clean), { data: payload, fetchedAt: now });
+    return payload;
+  }
+
   public static async fetchBalance(cdk: string, force = false): Promise<{
     product: string;
     total_uses: number;
     used_uses: number;
     remaining_uses: number;
+    disabled?: boolean;
+    redeemable?: boolean;
     queue?: GeminiQueueInfo;
+    tasks?: any[];
   }> {
     const clean = normalizeKeyInput(cdk);
     const cacheKey = hashGeminiKey(clean);
@@ -1030,26 +1229,7 @@ export class GeminiService {
     if (!force && cached && now - cached.fetchedAt < 2500) {
       return cached.data;
     }
-    const res = await this.upstreamRequest("GET", "/balance", { cdk: clean, timeoutMs: 12000 });
-    if (res.data?.queue) {
-      cachedQueue = {
-        data: {
-          queued: Number(res.data.queue.queued ?? 0),
-          subscribing: Number(res.data.queue.subscribing ?? 0),
-          updated_at: Number(res.data.queue.updated_at || Math.floor(now / 1000)),
-        },
-        fetchedAt: now,
-      };
-    }
-    const payload = {
-      product: String(res.data?.product || "gemini_3_months"),
-      total_uses: Number(res.data?.total_uses ?? 0),
-      used_uses: Number(res.data?.used_uses ?? 0),
-      remaining_uses: Number(res.data?.remaining_uses ?? 0),
-      queue: res.data?.queue,
-    };
-    cachedBalanceMap.set(cacheKey, { data: payload, fetchedAt: now });
-    return payload;
+    return this.checkKeyUpstream(clean, force);
   }
 
   // =========================================================================
@@ -1145,7 +1325,8 @@ export class GeminiService {
     const res = await pool.query(
       `SELECT DISTINCT ON (${colSql})
          id, public_id, upstream_task_id, partner_key_id, client_link_id, email,
-         status, status_text, error_code, message, refunded, queue_position, queue_total, created_at, updated_at
+         status, status_text, error_code, message, refunded, queue_position, queue_total,
+         eta_min_minutes, eta_max_minutes, created_at, updated_at
        FROM gemini_tasks
        WHERE ${colSql} IS NOT NULL
        ORDER BY ${colSql}, id DESC`,
@@ -1165,6 +1346,8 @@ export class GeminiService {
           refunded: !!r.refunded,
           queuePosition: r.queue_position,
           queueTotal: r.queue_total,
+          etaMinMinutes: r.eta_min_minutes ?? null,
+          etaMaxMinutes: r.eta_max_minutes ?? null,
           createdAt: r.created_at,
           updatedAt: r.updated_at,
         });
@@ -1377,12 +1560,17 @@ export class GeminiService {
     const cdk = decryptSensitive(row.partnerCdkEncrypted);
     try {
       const bal = await this.fetchBalance(cdk, true);
+      if (Array.isArray(bal.tasks) && bal.tasks.length > 0) {
+        await this.syncUpstreamTaskRows(row.keyHash, row.keyMask, row.id, bal.tasks);
+      }
       const nextStatus =
         row.status === "replaced" || row.status === "merged" || row.status === "split"
           ? row.status
-          : bal.remaining_uses > 0
-            ? "active"
-            : "exhausted";
+          : bal.disabled
+            ? "disabled"
+            : bal.remaining_uses > 0
+              ? "active"
+              : "exhausted";
       const [updated] = await db
         .update(geminiPartnerKeys)
         .set({
@@ -1413,44 +1601,95 @@ export class GeminiService {
     }
   }
 
-  public static async batchSyncAllPartnerKeys(): Promise<{ synced: number; results: any[] }> {
+  public static async batchSyncAllPartnerKeys(): Promise<{
+    synced: number;
+    has_active: boolean;
+    summary: { total: number; available: number; refunded: number; active: number; used: number; disabled: number; invalid: number };
+    results: any[];
+  }> {
     await this.ensureTables();
     const activeRows = await db
       .select()
       .from(geminiPartnerKeys)
       .where(inArray(geminiPartnerKeys.status, ["active", "exhausted", "disabled", "invalid"]));
-    if (!activeRows.length) return { synced: 0, results: [] };
+    const emptySummary = { total: 0, available: 0, refunded: 0, active: 0, used: 0, disabled: 0, invalid: 0 };
+    if (!activeRows.length) return { synced: 0, has_active: false, summary: emptySummary, results: [] };
 
     const cdks = activeRows.map((r) => decryptSensitive(r.partnerCdkEncrypted));
     const allResults: any[] = [];
+    const summary = { ...emptySummary };
+    let hasActive = false;
+
     for (let offset = 0; offset < cdks.length; offset += 200) {
       const chunk = cdks.slice(offset, offset + 200);
       const chunkRows = activeRows.slice(offset, offset + 200);
       const res = await this.upstreamRequest("POST", "/batch/check", { body: { cdks: chunk, cursor: 0 } });
+      if (res.data?.has_active) hasActive = true;
       const items = Array.isArray(res.data?.results) ? res.data.results : [];
       for (const item of items) {
         const idx = Number(item.line) - 1;
         const row = chunkRows[idx];
         if (!row) continue;
-        allResults.push(item);
+        const remaining = Number(item.remaining ?? 0);
+        const isDisabled = item.error_code === "disabled_cdk" || Boolean(item.disabled);
+        const activeTask = item.latest_task && ["pending", "running", "queued"].includes(String(item.latest_task.status || "").toLowerCase());
+        if (activeTask) hasActive = true;
+        const category = String(
+          item.category ||
+            (!item.ok
+              ? isDisabled
+                ? "disabled"
+                : "invalid"
+              : activeTask
+                ? "active"
+                : remaining > 0
+                  ? "available"
+                  : "used"),
+        ).toLowerCase();
+
+        summary.total += 1;
+        if (category === "available") summary.available += 1;
+        else if (category === "refunded") summary.refunded += 1;
+        else if (category === "active") summary.active += 1;
+        else if (category === "used") summary.used += 1;
+        else if (category === "disabled" || isDisabled) summary.disabled += 1;
+        else summary.invalid += 1;
+
+        allResults.push({
+          ...item,
+          partnerKeyId: row.id,
+          label: row.label,
+          keyMask: item.key_mask || row.keyMask,
+          category: isDisabled ? "disabled" : category,
+          latest_task: item.latest_task
+            ? {
+                ...item.latest_task,
+                eta_min_minutes: item.latest_task.eta_min_minutes ?? null,
+                eta_max_minutes: item.latest_task.eta_max_minutes ?? null,
+              }
+            : null,
+        });
+
         if (item.ok) {
-          const remaining = Number(item.remaining ?? 0);
           await db
             .update(geminiPartnerKeys)
             .set({
               totalUses: Number(item.total ?? 0),
               usedUses: Number(item.used ?? 0),
               remainingUses: remaining,
-              status: remaining > 0 ? "active" : "exhausted",
+              status: isDisabled ? "disabled" : remaining > 0 ? "active" : "exhausted",
               lastCheckedAt: new Date(),
               updatedAt: new Date(),
             })
             .where(eq(geminiPartnerKeys.id, row.id));
+          if (item.latest_task?.task_id) {
+            await this.syncUpstreamTaskRows(row.keyHash, row.keyMask, row.id, [item.latest_task]);
+          }
         } else {
           await db
             .update(geminiPartnerKeys)
             .set({
-              status: item.error_code === "disabled_cdk" ? "disabled" : "invalid",
+              status: isDisabled ? "disabled" : "invalid",
               lastCheckedAt: new Date(),
               updatedAt: new Date(),
             })
@@ -1458,7 +1697,161 @@ export class GeminiService {
         }
       }
     }
-    return { synced: allResults.length, results: allResults };
+    return { synced: allResults.length, has_active: hasActive, summary, results: allResults };
+  }
+
+  public static async adminBatchCheckKeys(rawKeys: string[]): Promise<{
+    total: number;
+    valid: number;
+    invalid: number;
+    has_active: boolean;
+    summary: { total: number; available: number; refunded: number; active: number; used: number; disabled: number; invalid: number };
+    results: any[];
+  }> {
+    await this.ensureTables();
+    const cleaned = Array.from(new Set(rawKeys.map(normalizeKeyInput).filter(Boolean))).slice(0, 200);
+    const results: any[] = [];
+    const summary = { total: 0, available: 0, refunded: 0, active: 0, used: 0, disabled: 0, invalid: 0 };
+    let valid = 0;
+    let invalid = 0;
+    let hasActive = false;
+
+    const directPairs: Array<{ idx: number; key: string }> = [];
+
+    for (let i = 0; i < cleaned.length; i++) {
+      const k = cleaned[i];
+      if (!GEMINI_KEY_REGEX.test(k)) {
+        summary.total += 1;
+        summary.invalid += 1;
+        invalid += 1;
+        results.push({
+          line: i + 1,
+          key: k,
+          key_mask: maskGeminiKey(k),
+          ok: false,
+          category: "invalid",
+          error_code: "bad_key",
+          message: "Invalid CDK format.",
+        });
+        continue;
+      }
+
+      if (/^YH-/i.test(k)) {
+        const res = await this.checkKeyForPortal(k, true);
+        const resolved = await this.resolveKeyForPortal(k).catch(() => null);
+        let latestTask: any = null;
+        if (resolved?.clientLinkRow) {
+          const [lt] = await db
+            .select()
+            .from(geminiTasks)
+            .where(eq(geminiTasks.clientLinkId, resolved.clientLinkRow.id))
+            .orderBy(desc(geminiTasks.id))
+            .limit(1);
+          if (lt) {
+            latestTask = {
+              task_id: lt.upstreamTaskId || lt.publicId,
+              status: lt.status,
+              email: lt.email,
+              queue_position: lt.queuePosition ?? null,
+              queue_total: lt.queueTotal ?? null,
+              eta_min_minutes: lt.etaMinMinutes ?? null,
+              eta_max_minutes: lt.etaMaxMinutes ?? null,
+            };
+          }
+        }
+        const isActiveTask = latestTask && ["pending", "running", "queued"].includes(String(latestTask.status || "").toLowerCase());
+        if (isActiveTask) hasActive = true;
+        const category = !res.exists
+          ? "invalid"
+          : !res.active
+            ? "disabled"
+            : isActiveTask
+              ? "active"
+              : Number(res.credits ?? 0) > 0
+                ? latestTask && (latestTask.status === "failed" || latestTask.status === "cancelled")
+                  ? "refunded"
+                  : "available"
+                : "used";
+
+        summary.total += 1;
+        if (res.exists && res.active) valid += 1;
+        else invalid += 1;
+        (summary as any)[category] = ((summary as any)[category] || 0) + 1;
+
+        results.push({
+          line: i + 1,
+          key: k,
+          key_mask: maskGeminiKey(k),
+          label: resolved?.clientLinkRow?.clientName || null,
+          ok: Boolean(res.exists && res.active),
+          category,
+          total: Number(res.total ?? 0),
+          used: Math.max(0, Number(res.total ?? 0) - Number(res.credits ?? 0)),
+          remaining: Number(res.credits ?? 0),
+          latest_task: latestTask,
+          error_code: !res.exists ? "invalid_cdk" : !res.active ? "disabled_cdk" : undefined,
+        });
+      } else {
+        directPairs.push({ idx: i, key: k });
+      }
+    }
+
+    if (directPairs.length) {
+      for (let off = 0; off < directPairs.length; off += 200) {
+        const chunk = directPairs.slice(off, off + 200);
+        const res = await this.upstreamRequest("POST", "/batch/check", {
+          body: { cdks: chunk.map((c) => c.key), cursor: 0 },
+        });
+        if (res.data?.has_active) hasActive = true;
+        const items = Array.isArray(res.data?.results) ? res.data.results : [];
+        for (const item of items) {
+          const chunkIdx = Number(item.line) - 1;
+          const orig = chunk[chunkIdx];
+          if (!orig) continue;
+          const remaining = Number(item.remaining ?? 0);
+          const isDisabled = item.error_code === "disabled_cdk" || Boolean(item.disabled);
+          const activeTask = item.latest_task && ["pending", "running", "queued"].includes(String(item.latest_task.status || "").toLowerCase());
+          if (activeTask) hasActive = true;
+          const category = String(
+            item.category ||
+              (!item.ok
+                ? isDisabled
+                  ? "disabled"
+                  : "invalid"
+                : activeTask
+                  ? "active"
+                  : remaining > 0
+                    ? "available"
+                    : "used"),
+          ).toLowerCase();
+          const finalCat = isDisabled ? "disabled" : category;
+
+          summary.total += 1;
+          if (item.ok && !isDisabled) valid += 1;
+          else invalid += 1;
+          if (finalCat in summary) (summary as any)[finalCat] += 1;
+          else summary.invalid += 1;
+
+          results.push({
+            ...item,
+            line: orig.idx + 1,
+            key: orig.key,
+            key_mask: item.key_mask || maskGeminiKey(orig.key),
+            category: finalCat,
+            latest_task: item.latest_task
+              ? {
+                  ...item.latest_task,
+                  eta_min_minutes: item.latest_task.eta_min_minutes ?? null,
+                  eta_max_minutes: item.latest_task.eta_max_minutes ?? null,
+                }
+              : null,
+          });
+        }
+      }
+    }
+
+    results.sort((a, b) => Number(a.line) - Number(b.line));
+    return { total: results.length, valid, invalid, has_active: hasActive, summary, results };
   }
 
   public static async replacePartnerKey(id: number): Promise<{ newKey: GeminiPartnerKeyRow; rawNewCdk: string; migratedLinks: number }> {
@@ -1913,7 +2306,7 @@ export class GeminiService {
       let link = resolved.clientLinkRow;
       if (link.status === "revoked") return { exists: false };
 
-      // Self-heal: refund any failed/cancelled tasks, then check 48h pause-aware expiry/freeze state
+      // Self-heal: refund any failed/cancelled tasks, then check 24h pause-aware expiry/freeze state
       await this.reconcileClientLinkRefunds(link.id);
       const syncedLink = await this.syncLinkFreezeAndExpiry(link.id);
       if (syncedLink) link = syncedLink;
@@ -1926,8 +2319,12 @@ export class GeminiService {
       try {
         const bal = await this.fetchBalance(resolved.partnerCdk, force);
         partnerRemaining = bal.remaining_uses;
-        partnerStatus = bal.remaining_uses > 0 ? "active" : "exhausted";
+        partnerStatus = bal.disabled ? "disabled" : bal.remaining_uses > 0 ? "active" : "exhausted";
         syncedNow = true;
+        if (Array.isArray(bal.tasks) && bal.tasks.length > 0) {
+          await this.syncUpstreamTaskRows(resolved.partnerKeyRow.keyHash, resolved.partnerKeyRow.keyMask, resolved.partnerKeyRow.id, bal.tasks);
+          await this.syncUpstreamTaskRows(resolved.keyHash, resolved.keyMask, resolved.partnerKeyRow.id, bal.tasks);
+        }
         await db
           .update(geminiPartnerKeys)
           .set({
@@ -1983,6 +2380,10 @@ export class GeminiService {
 
     try {
       const bal = await this.fetchBalance(resolved.partnerCdk, force);
+      if (Array.isArray(bal.tasks) && bal.tasks.length > 0) {
+        await this.syncUpstreamTaskRows(resolved.keyHash, resolved.keyMask, resolved.partnerKeyRow?.id ?? null, bal.tasks);
+      }
+      const nextStatus = bal.disabled ? "disabled" : bal.remaining_uses > 0 ? "active" : "exhausted";
       if (resolved.partnerKeyRow) {
         await db
           .update(geminiPartnerKeys)
@@ -1990,7 +2391,7 @@ export class GeminiService {
             totalUses: bal.total_uses,
             usedUses: bal.used_uses,
             remainingUses: bal.remaining_uses,
-            status: bal.remaining_uses > 0 ? "active" : "exhausted",
+            status: nextStatus,
             lastCheckedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -2008,7 +2409,7 @@ export class GeminiService {
               totalUses: bal.total_uses,
               usedUses: bal.used_uses,
               remainingUses: bal.remaining_uses,
-              status: bal.remaining_uses > 0 ? "active" : "exhausted",
+              status: nextStatus,
               lastCheckedAt: new Date(),
               updatedAt: new Date(),
             })
@@ -2017,7 +2418,7 @@ export class GeminiService {
       }
       return {
         exists: true,
-        active: true,
+        active: !bal.disabled,
         credits: bal.remaining_uses,
         total: bal.total_uses,
         left: bal.remaining_uses,
@@ -2280,6 +2681,8 @@ export class GeminiService {
           status: String(t.status || "pending"),
           queuePosition: t.queue_position ?? null,
           queueTotal: t.queue_total ?? null,
+          etaMinMinutes: t.eta_min_minutes ?? null,
+          etaMaxMinutes: t.eta_max_minutes ?? null,
           refunded: false,
           charged: 1,
           lastSyncedAt: new Date(),
@@ -2356,6 +2759,7 @@ export class GeminiService {
         if (!t) return task;
 
         const nextStatus = String(t.status || task.status);
+        const isTerminal = ["success", "failed", "cancelled"].includes(nextStatus.toLowerCase());
         const [updated] = await db
           .update(geminiTasks)
           .set({
@@ -2364,8 +2768,10 @@ export class GeminiService {
             errorCode: t.error_code ?? task.errorCode,
             message: t.message ?? task.message,
             resultUrl: t.result_url ?? task.resultUrl,
-            queuePosition: t.queue_position ?? null,
+            queuePosition: t.queue_position ?? (isTerminal ? null : task.queuePosition),
             queueTotal: t.queue_total ?? task.queueTotal,
+            etaMinMinutes: isTerminal ? null : (t.eta_min_minutes ?? task.etaMinMinutes),
+            etaMaxMinutes: isTerminal ? null : (t.eta_max_minutes ?? task.etaMaxMinutes),
             lastSyncedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -2436,15 +2842,19 @@ export class GeminiService {
       for (const ut of updatedList) {
         const matched = active.find((a) => a.upstreamTaskId === Number(ut.task_id));
         if (!matched) continue;
+        const nextStatus = String(ut.status || matched.status);
+        const isTerminal = ["success", "failed", "cancelled"].includes(nextStatus.toLowerCase());
         const [updated] = await db
           .update(geminiTasks)
           .set({
-            status: String(ut.status || matched.status),
+            status: nextStatus,
             statusText: ut.status_text ?? matched.statusText,
             errorCode: ut.error_code ?? matched.errorCode,
             message: ut.status_text ?? matched.message,
-            queuePosition: ut.queue_position ?? null,
+            queuePosition: ut.queue_position ?? (isTerminal ? null : matched.queuePosition),
             queueTotal: ut.queue_total ?? matched.queueTotal,
+            etaMinMinutes: isTerminal ? null : (ut.eta_min_minutes ?? matched.etaMinMinutes),
+            etaMaxMinutes: isTerminal ? null : (ut.eta_max_minutes ?? matched.etaMaxMinutes),
             lastSyncedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -2493,14 +2903,18 @@ export class GeminiService {
               )
               .limit(1);
             if (existing) {
+              const nextStatus = String(ut.status || existing.status);
+              const isTerminal = ["success", "failed", "cancelled"].includes(nextStatus.toLowerCase());
               const [updated] = await db
                 .update(geminiTasks)
                 .set({
-                  status: String(ut.status || existing.status),
+                  status: nextStatus,
                   statusText: ut.status_text ?? existing.statusText,
                   errorCode: ut.error_code ?? existing.errorCode,
-                  queuePosition: ut.queue_position ?? null,
+                  queuePosition: ut.queue_position ?? (isTerminal ? null : existing.queuePosition),
                   queueTotal: ut.queue_total ?? existing.queueTotal,
+                  etaMinMinutes: isTerminal ? null : (ut.eta_min_minutes ?? existing.etaMinMinutes),
+                  etaMaxMinutes: isTerminal ? null : (ut.eta_max_minutes ?? existing.etaMaxMinutes),
                   lastSyncedAt: new Date(),
                   updatedAt: new Date(),
                 })
@@ -2526,6 +2940,8 @@ export class GeminiService {
                 charged: 1,
                 queuePosition: ut.queue_position ?? null,
                 queueTotal: ut.queue_total ?? null,
+                etaMinMinutes: ut.eta_min_minutes ?? null,
+                etaMaxMinutes: ut.eta_max_minutes ?? null,
                 lastSyncedAt: new Date(),
               });
             }
@@ -2654,13 +3070,46 @@ export class GeminiService {
       }
       if (/^YH-/i.test(k)) {
         const res = await this.checkKeyForPortal(k, false);
+        const resolved = await this.resolveKeyForPortal(k).catch(() => null);
+        let latestTask: any = null;
+        if (resolved?.clientLinkRow) {
+          const [lt] = await db
+            .select()
+            .from(geminiTasks)
+            .where(eq(geminiTasks.clientLinkId, resolved.clientLinkRow.id))
+            .orderBy(desc(geminiTasks.id))
+            .limit(1);
+          if (lt) {
+            latestTask = {
+              status: lt.status,
+              queue_position: lt.queuePosition ?? null,
+              queue_total: lt.queueTotal ?? null,
+              eta_min_minutes: lt.etaMinMinutes ?? null,
+              eta_max_minutes: lt.etaMaxMinutes ?? null,
+            };
+          }
+        }
+        const activeTask = latestTask && ["pending", "running", "queued"].includes(String(latestTask.status || "").toLowerCase());
+        const category = !res.exists
+          ? "invalid"
+          : res.active === false
+            ? "disabled"
+            : activeTask
+              ? "active"
+              : (res.credits ?? 0) > 0
+                ? latestTask && (latestTask.status === "failed" || latestTask.status === "cancelled")
+                  ? "refunded"
+                  : "available"
+                : "used";
         items.push({
           i,
           exists: !!res.exists,
           active: res.active !== false,
           credits: res.credits ?? 0,
           total: res.total ?? 0,
-          open: false,
+          open: !!activeTask,
+          category,
+          latest_task: latestTask,
         });
       } else {
         directPairs.push({ idx: i, key: k });
@@ -2678,14 +3127,32 @@ export class GeminiService {
           const chunkIdx = Number(r.line) - 1;
           const orig = chunk[chunkIdx];
           if (!orig) continue;
-          const activeTask = r.latest_task && ["pending", "running"].includes(r.latest_task.status);
+          const activeTask = r.latest_task && ["pending", "running", "queued"].includes(String(r.latest_task.status || "").toLowerCase());
+          const isDisabled = r.error_code === "disabled_cdk" || Boolean(r.disabled);
+          const remaining = Number(r.remaining ?? 0);
+          const category = isDisabled
+            ? "disabled"
+            : String(
+                r.category ||
+                  (!r.ok ? "invalid" : activeTask ? "active" : remaining > 0 ? "available" : "used"),
+              ).toLowerCase();
           items.push({
             i: orig.idx,
             exists: !!r.ok,
-            active: r.error_code !== "disabled_cdk",
-            credits: Number(r.remaining ?? 0),
+            active: !isDisabled,
+            credits: remaining,
             total: Number(r.total ?? 0),
             open: !!activeTask,
+            category,
+            latest_task: r.latest_task
+              ? {
+                  status: r.latest_task.status,
+                  queue_position: r.latest_task.queue_position ?? null,
+                  queue_total: r.latest_task.queue_total ?? null,
+                  eta_min_minutes: r.latest_task.eta_min_minutes ?? null,
+                  eta_max_minutes: r.latest_task.eta_max_minutes ?? null,
+                }
+              : null,
           });
         }
       }
@@ -2843,6 +3310,10 @@ export class GeminiService {
               idempotencyKey: `${clientBatchId}-${rr.line}`,
               batchPublicId,
               status: String(ct.status || "pending"),
+              queuePosition: ct.queue_position ?? null,
+              queueTotal: ct.queue_total ?? null,
+              etaMinMinutes: ct.eta_min_minutes ?? null,
+              etaMaxMinutes: ct.eta_max_minutes ?? null,
               refunded: false,
               charged: 1,
               lastSyncedAt: new Date(),

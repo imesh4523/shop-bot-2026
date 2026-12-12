@@ -53,6 +53,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+const NEW_GEMINI_API_BASE = "https://bullshit.services/api/v1/gemini-3m";
+const OLD_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
+
 interface PartnerKey {
   id: number;
   label: string | null;
@@ -116,8 +119,54 @@ interface GeminiTask {
   refunded: boolean;
   queuePosition: number | null;
   queueTotal: number | null;
+  etaMinMinutes?: number | null;
+  etaMaxMinutes?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface BatchCheckResultItem {
+  line: number;
+  key?: string;
+  keyMask?: string;
+  key_mask?: string;
+  label?: string | null;
+  partnerKeyId?: number;
+  ok: boolean;
+  category: string;
+  total?: number;
+  used?: number;
+  remaining?: number;
+  task_count?: number;
+  error_code?: string;
+  message?: string;
+  latest_task?: {
+    task_id?: number | string;
+    status?: string;
+    email?: string;
+    queue_position?: number | null;
+    queue_total?: number | null;
+    eta_min_minutes?: number | null;
+    eta_max_minutes?: number | null;
+  } | null;
+}
+
+interface BatchCheckResponse {
+  total?: number;
+  synced?: number;
+  valid?: number;
+  invalid?: number;
+  has_active?: boolean;
+  summary?: {
+    total: number;
+    available: number;
+    refunded: number;
+    active: number;
+    used: number;
+    disabled?: number;
+    invalid: number;
+  };
+  results: BatchCheckResultItem[];
 }
 
 interface OverviewResponse {
@@ -128,6 +177,10 @@ interface OverviewResponse {
     noticeText: string;
     noticeId: string;
     storeDomain: string;
+  };
+  providerPresets?: {
+    defaultUrl: string;
+    legacyUrl: string;
   };
   queue: {
     queued: number;
@@ -183,10 +236,21 @@ export default function GeminiPage() {
   const [splitParts, setSplitParts] = useState("");
   const [splitOutputModal, setSplitOutputModal] = useState<Array<{ rawCdk: string; remaining: number }> | null>(null);
 
-  // Search filters
+  // Search & category filters
   const [linksSearch, setLinksSearch] = useState("");
+  const [linksFilter, setLinksFilter] = useState<"all" | "active" | "in_progress" | "frozen" | "paused" | "exhausted" | "revoked">("all");
   const [historySearch, setHistorySearch] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "active" | "in_progress" | "frozen" | "exhausted">("all");
   const [tasksSearch, setTasksSearch] = useState("");
+  const [tasksFilter, setTasksFilter] = useState<"all" | "active" | "success" | "failed" | "cancelled">("all");
+  const [partnerKeysSearch, setPartnerKeysSearch] = useState("");
+  const [partnerKeysFilter, setPartnerKeysFilter] = useState<"all" | "active" | "in_progress" | "exhausted" | "disabled" | "transformed">("all");
+
+  // Checking List / Batch Key Checker state
+  const [batchCheckInput, setBatchCheckInput] = useState("");
+  const [batchCheckData, setBatchCheckData] = useState<BatchCheckResponse | null>(null);
+  const [batchCheckFilter, setBatchCheckFilter] = useState<"all" | "available" | "refunded" | "active" | "used" | "disabled" | "invalid">("all");
+  const [batchCheckSearch, setBatchCheckSearch] = useState("");
 
   // Edit Link Modal
   const [editLink, setEditLink] = useState<ClientLink | null>(null);
@@ -204,7 +268,7 @@ export default function GeminiPage() {
   const [taskCode2, setTaskCode2] = useState("");
 
   // Config state
-  const [cfgApiBase, setCfgApiBase] = useState("https://subcription.online/api/v1/gemini-3m");
+  const [cfgApiBase, setCfgApiBase] = useState(NEW_GEMINI_API_BASE);
   const [cfgDomain, setCfgDomain] = useState("youuhost.com");
   const [cfgNotice, setCfgNotice] = useState("");
   const [cfgMaintenance, setCfgMaintenance] = useState(false);
@@ -353,7 +417,7 @@ export default function GeminiPage() {
           ? `${res.errors.length} failed verification.`
           : pendingSync
             ? "Saved to PostgreSQL (upstream temporarily unavailable — balance will auto-sync)."
-            : "Verified with subcription.online.",
+            : "Verified with Partner API.",
       });
     },
     onError: (err: any) => {
@@ -366,11 +430,39 @@ export default function GeminiPage() {
       const res = await fetch("/api/admin/gemini/partner-keys/sync-all", { method: "POST" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "Batch sync failed");
-      return json;
+      return json as BatchCheckResponse;
     },
     onSuccess: (res) => {
       invalidateOverview();
-      toast({ title: "Batch Check Complete", description: `Checked ${res.synced} partner key(s) via /batch/check.` });
+      if (Array.isArray(res.results)) {
+        setBatchCheckData(res);
+        setBatchCheckFilter("all");
+      }
+      toast({ title: "Batch Check Complete", description: `Checked ${res.synced ?? res.results?.length ?? 0} partner key(s) via /batch/check.` });
+    },
+    onError: (err: any) => {
+      toast({ title: "Batch Check Failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const batchCheckKeysMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/admin/gemini/keys/batch-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keysText: batchCheckInput }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "Batch key check failed");
+      return json as BatchCheckResponse;
+    },
+    onSuccess: (res) => {
+      setBatchCheckData(res);
+      setBatchCheckFilter("all");
+      toast({
+        title: "Checking List Ready",
+        description: `Checked ${res.total ?? res.results.length} key(s): ${res.summary?.available ?? 0} available, ${res.summary?.active ?? 0} active.`,
+      });
     },
     onError: (err: any) => {
       toast({ title: "Batch Check Failed", description: err.message, variant: "destructive" });
@@ -694,18 +786,55 @@ export default function GeminiPage() {
   };
 
   const partnerKeys = data?.partnerKeys || [];
+  const filteredPartnerKeys = partnerKeys.filter((pk) => {
+    const q = partnerKeysSearch.trim().toLowerCase();
+    const revealedVal = (revealedKeys[pk.id] || "").toLowerCase();
+    const matchesSearch =
+      !q ||
+      pk.keyMask.toLowerCase().includes(q) ||
+      (pk.label || "").toLowerCase().includes(q) ||
+      revealedVal.includes(q) ||
+      (pk.latestTask?.email || "").toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    const ltSt = String(pk.latestTask?.status || "").toLowerCase();
+    const isTaskActive = ltSt === "pending" || ltSt === "running" || ltSt === "queued";
+    if (partnerKeysFilter === "active") return pk.status === "active" && pk.remainingUses > 0;
+    if (partnerKeysFilter === "in_progress") return isTaskActive;
+    if (partnerKeysFilter === "exhausted") return pk.status === "exhausted" || (pk.status === "active" && pk.remainingUses <= 0);
+    if (partnerKeysFilter === "disabled") return pk.status === "disabled" || pk.status === "invalid";
+    if (partnerKeysFilter === "transformed") return pk.status === "merged" || pk.status === "replaced" || pk.status === "split";
+    return true;
+  });
   const clientLinks = (data?.clientLinks || []).filter((l) => {
     const q = linksSearch.toLowerCase();
-    return (
+    const matchesSearch =
       !q ||
       l.accessKey.toLowerCase().includes(q) ||
       (l.clientName || "").toLowerCase().includes(q) ||
-      l.fullSlug.toLowerCase().includes(q)
-    );
+      l.fullSlug.toLowerCase().includes(q) ||
+      (l.latestTask?.email || "").toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    const ltSt = String(l.latestTask?.status || "").toLowerCase();
+    const isTaskActive = ltSt === "pending" || ltSt === "running" || ltSt === "queued";
+    if (linksFilter === "active") return l.status === "active" && !l.isFrozen && l.usedUses < l.maxUses;
+    if (linksFilter === "in_progress") return isTaskActive;
+    if (linksFilter === "frozen") return Boolean(l.isFrozen);
+    if (linksFilter === "paused") return l.status === "paused";
+    if (linksFilter === "exhausted") return l.status === "exhausted" || l.usedUses >= l.maxUses;
+    if (linksFilter === "revoked") return l.status === "revoked";
+    return true;
   });
   const tasks = (data?.tasks || []).filter((t) => {
     const q = tasksSearch.toLowerCase();
-    return !q || t.email.toLowerCase().includes(q) || t.publicId.toLowerCase().includes(q) || t.status.toLowerCase().includes(q);
+    const matchesSearch =
+      !q || t.email.toLowerCase().includes(q) || t.publicId.toLowerCase().includes(q) || t.status.toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    const st = String(t.status || "").toLowerCase();
+    if (tasksFilter === "active") return st === "pending" || st === "running" || st === "queued" || st === "unknown";
+    if (tasksFilter === "success") return st === "success";
+    if (tasksFilter === "failed") return st === "failed";
+    if (tasksFilter === "cancelled") return st === "cancelled";
+    return true;
   });
 
   const statusBadge = (status: string) => {
@@ -734,24 +863,48 @@ export default function GeminiPage() {
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   };
 
+  const formatEtaText = (etaMin?: number | null, etaMax?: number | null) => {
+    const hasMin = etaMin !== null && etaMin !== undefined && Number.isFinite(Number(etaMin));
+    const hasMax = etaMax !== null && etaMax !== undefined && Number.isFinite(Number(etaMax));
+    if (!hasMin && !hasMax) return null;
+    const mn = Math.max(0, Math.round(Number(hasMin ? etaMin : etaMax)));
+    const mx = Math.max(0, Math.round(Number(hasMax ? etaMax : etaMin)));
+    return mn === mx ? `ETA ~${mn}m` : `ETA ${Math.min(mn, mx)}–${Math.max(mn, mx)}m`;
+  };
+
   const renderLiveTaskBadge = (task?: GeminiTask | null) => {
     if (!task) return null;
     const st = String(task.status || "").toLowerCase();
+    const eta = formatEtaText(task.etaMinMinutes, task.etaMaxMinutes);
     if (st === "pending" || st === "queued") {
       const qPos = task.queuePosition
         ? ` · Pos #${task.queuePosition}${task.queueTotal ? `/${task.queueTotal}` : ""}`
         : "";
       return (
-        <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/35 text-[10px]">
-          <Clock className="w-3 h-3 mr-1" /> In Queue{qPos}
-        </Badge>
+        <span className="inline-flex items-center gap-1 flex-wrap">
+          <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/35 text-[10px]">
+            <Clock className="w-3 h-3 mr-1" /> In Queue{qPos}
+          </Badge>
+          {eta && (
+            <Badge className="bg-amber-500/15 text-amber-200 border-amber-500/30 text-[10px] font-mono">
+              {eta}
+            </Badge>
+          )}
+        </span>
       );
     }
     if (st === "running") {
       return (
-        <Badge className="bg-indigo-500/25 text-indigo-200 border-indigo-400/40 text-[10px] animate-pulse">
-          <Activity className="w-3 h-3 mr-1" /> Processing
-        </Badge>
+        <span className="inline-flex items-center gap-1 flex-wrap">
+          <Badge className="bg-indigo-500/25 text-indigo-200 border-indigo-400/40 text-[10px] animate-pulse">
+            <Activity className="w-3 h-3 mr-1" /> Processing
+          </Badge>
+          {eta && (
+            <Badge className="bg-amber-500/15 text-amber-200 border-amber-500/30 text-[10px] font-mono">
+              {eta}
+            </Badge>
+          )}
+        </span>
       );
     }
     if (st === "success") {
@@ -801,7 +954,7 @@ export default function GeminiPage() {
                   ? "bg-sky-500/15 text-sky-200 border-sky-400/35"
                   : "bg-purple-500/15 text-purple-200 border-purple-400/30"
             }`}
-            title={t.paused ? "Timer paused while order is in queue/processing" : "48h remaining validity"}
+            title={t.paused ? "Timer paused while order is in queue/processing" : "24h remaining validity"}
           >
             {t.paused ? `Paused ${formatDurationHHMM(t.remaining_seconds)}` : `Valid ${formatDurationHHMM(t.remaining_seconds)}`}
           </span>
@@ -1028,7 +1181,7 @@ export default function GeminiPage() {
                   Generate Branded Client Activation Link
                 </CardTitle>
                 <CardDescription className="text-white/60 text-xs">
-                  Paste your Partner CDK from subcription.online (or pick a saved key) to mint a client-safe{" "}
+                  Paste your Partner CDK (or pick a saved key) to mint a client-safe{" "}
                   <code className="text-purple-300">/service-activation-gemini-com-YH-...</code> link.
                 </CardDescription>
               </div>
@@ -1229,24 +1382,50 @@ export default function GeminiPage() {
         {/* TAB 0: KEY & GENERATED LINK HISTORY (MOBILE-OPTIMIZED) */}
         <TabsContent value="history" className="space-y-4">
           <Card className="glass-card border-white/10 bg-white/[0.02]">
-            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 sm:p-6">
-              <div>
-                <CardTitle className="text-base font-bold text-white flex items-center gap-2">
-                  <HistoryIcon className="w-4 h-4 text-purple-300 shrink-0" />
-                  Entered Keys &amp; Generated Client Links History
-                </CardTitle>
-                <CardDescription className="text-xs text-white/50 mt-0.5">
-                  View each entered Partner Key (<code className="text-purple-300">G3M-...</code>) alongside its minted Client Keys &amp; Links (<code className="text-sky-300">YH-...</code>), formatted cleanly for mobile &amp; desktop.
-                </CardDescription>
+            <CardHeader className="flex flex-col gap-3 p-4 sm:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-bold text-white flex items-center gap-2">
+                    <HistoryIcon className="w-4 h-4 text-purple-300 shrink-0" />
+                    Entered Keys &amp; Generated Client Links History
+                  </CardTitle>
+                  <CardDescription className="text-xs text-white/50 mt-0.5">
+                    View each entered Partner Key (<code className="text-purple-300">G3M-...</code>) alongside its minted Client Keys &amp; Links (<code className="text-sky-300">YH-...</code>), formatted cleanly for mobile &amp; desktop.
+                  </CardDescription>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
+                  <Input
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search partner, client, email..."
+                    className="pl-9 bg-black/30 border-white/10 text-white text-xs"
+                  />
+                </div>
               </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
-                <Input
-                  value={historySearch}
-                  onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Search partner or client key..."
-                  className="pl-9 bg-black/30 border-white/10 text-white text-xs"
-                />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { id: "all", label: "All" },
+                  { id: "active", label: "Available" },
+                  { id: "in_progress", label: "In Queue / Processing" },
+                  { id: "frozen", label: "Frozen / Expired" },
+                  { id: "exhausted", label: "Used Up" },
+                ] as const).map((chip) => (
+                  <Button
+                    key={chip.id}
+                    type="button"
+                    size="sm"
+                    variant={historyFilter === chip.id ? "default" : "outline"}
+                    onClick={() => setHistoryFilter(chip.id)}
+                    className={
+                      historyFilter === chip.id
+                        ? "h-7 px-2.5 text-[11px] bg-purple-600 text-white"
+                        : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/70 hover:text-white"
+                    }
+                  >
+                    {chip.label}
+                  </Button>
+                ))}
               </div>
             </CardHeader>
             <CardContent className="p-3 sm:p-6 pt-0 space-y-4">
@@ -1255,24 +1434,46 @@ export default function GeminiPage() {
               ) : (() => {
                 const q = historySearch.trim().toLowerCase();
                 const allLinks = data?.clientLinks || [];
+                const matchesLinkFilter = (l: ClientLink) => {
+                  const ltSt = String(l.latestTask?.status || "").toLowerCase();
+                  const isActiveTask = ltSt === "pending" || ltSt === "running" || ltSt === "queued";
+                  if (historyFilter === "active") return l.status === "active" && !l.isFrozen && l.usedUses < l.maxUses;
+                  if (historyFilter === "in_progress") return isActiveTask;
+                  if (historyFilter === "frozen") return Boolean(l.isFrozen);
+                  if (historyFilter === "exhausted") return l.status === "exhausted" || l.usedUses >= l.maxUses;
+                  return true;
+                };
                 const filteredGroups = partnerKeys
                   .map((pk) => {
                     const childLinks = allLinks.filter((l) => l.partnerKeyId === pk.id);
                     const revealedVal = (revealedKeys[pk.id] || "").toLowerCase();
-                    const matchesPk =
+                    const pkTaskSt = String(pk.latestTask?.status || "").toLowerCase();
+                    const pkTaskActive = pkTaskSt === "pending" || pkTaskSt === "running" || pkTaskSt === "queued";
+                    const matchesPkSearch =
                       !q ||
                       pk.keyMask.toLowerCase().includes(q) ||
                       (pk.label || "").toLowerCase().includes(q) ||
-                      revealedVal.includes(q);
+                      revealedVal.includes(q) ||
+                      (pk.latestTask?.email || "").toLowerCase().includes(q);
+                    const matchesPkFilter =
+                      historyFilter === "all" ||
+                      (historyFilter === "active" && pk.status === "active" && pk.remainingUses > 0) ||
+                      (historyFilter === "in_progress" && pkTaskActive) ||
+                      (historyFilter === "exhausted" && (pk.status === "exhausted" || pk.remainingUses <= 0));
                     const matchingLinks = childLinks.filter(
                       (l) =>
-                        !q ||
-                        l.accessKey.toLowerCase().includes(q) ||
-                        (l.clientName || "").toLowerCase().includes(q) ||
-                        l.fullSlug.toLowerCase().includes(q),
+                        matchesLinkFilter(l) &&
+                        (!q ||
+                          l.accessKey.toLowerCase().includes(q) ||
+                          (l.clientName || "").toLowerCase().includes(q) ||
+                          l.fullSlug.toLowerCase().includes(q) ||
+                          (l.latestTask?.email || "").toLowerCase().includes(q)),
                     );
-                    if (matchesPk) return { pk, childLinks };
+                    if (historyFilter === "all" && matchesPkSearch) return { pk, childLinks };
                     if (matchingLinks.length > 0) return { pk, childLinks: matchingLinks };
+                    if (matchesPkSearch && matchesPkFilter) {
+                      return { pk, childLinks: childLinks.filter(matchesLinkFilter) };
+                    }
                     return null;
                   })
                   .filter(Boolean) as Array<{ pk: PartnerKey; childLinks: ClientLink[] }>;
@@ -1403,6 +1604,11 @@ export default function GeminiPage() {
                                               Queue #{link.latestTask.queuePosition}{link.latestTask.queueTotal ? `/${link.latestTask.queueTotal}` : ""}
                                             </span>
                                           ) : null}
+                                          {formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes) && (
+                                            <span className="text-amber-300 font-mono">
+                                              {formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes)}
+                                            </span>
+                                          )}
                                           {link.latestTask.statusText && (
                                             <span className="text-white/45 truncate max-w-[260px]">{link.latestTask.statusText}</span>
                                           )}
@@ -1445,21 +1651,49 @@ export default function GeminiPage() {
         {/* TAB 1: GENERATED CLIENT LINKS */}
         <TabsContent value="links" className="space-y-4">
           <Card className="glass-card border-white/10 bg-white/[0.02]">
-            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <CardTitle className="text-base font-bold text-white">Generated Client Links</CardTitle>
-                <CardDescription className="text-xs text-white/50">
-                  Every client URL opens <code className="text-purple-300">/service-activation-gemini-com-YH-...</code> and auto-verifies their assigned quota.
-                </CardDescription>
+            <CardHeader className="flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-bold text-white">Generated Client Links</CardTitle>
+                  <CardDescription className="text-xs text-white/50">
+                    Every client URL opens <code className="text-purple-300">/service-activation-gemini-com-YH-...</code> and auto-verifies their assigned quota.
+                  </CardDescription>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
+                  <Input
+                    value={linksSearch}
+                    onChange={(e) => setLinksSearch(e.target.value)}
+                    placeholder="Search client, YH key, email..."
+                    className="pl-9 bg-black/30 border-white/10 text-white text-xs"
+                  />
+                </div>
               </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
-                <Input
-                  value={linksSearch}
-                  onChange={(e) => setLinksSearch(e.target.value)}
-                  placeholder="Search client or YH key..."
-                  className="pl-9 bg-black/30 border-white/10 text-white text-xs"
-                />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { id: "all", label: "All" },
+                  { id: "active", label: "Available" },
+                  { id: "in_progress", label: "In Queue / Processing" },
+                  { id: "frozen", label: "Frozen / Expired" },
+                  { id: "paused", label: "Paused" },
+                  { id: "exhausted", label: "Used Up" },
+                  { id: "revoked", label: "Cancelled" },
+                ] as const).map((chip) => (
+                  <Button
+                    key={chip.id}
+                    type="button"
+                    size="sm"
+                    variant={linksFilter === chip.id ? "default" : "outline"}
+                    onClick={() => setLinksFilter(chip.id)}
+                    className={
+                      linksFilter === chip.id
+                        ? "h-7 px-2.5 text-[11px] bg-purple-600 text-white"
+                        : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/70 hover:text-white"
+                    }
+                  >
+                    {chip.label}
+                  </Button>
+                ))}
               </div>
             </CardHeader>
             <CardContent>
@@ -1497,7 +1731,10 @@ export default function GeminiPage() {
                           {link.latestTask && (
                             <div className="text-xs text-white/60 font-mono flex flex-wrap gap-3">
                               <span>Order: {link.latestTask.email}</span>
-                              {link.latestTask.queuePosition ? <span className="text-sky-300">Queue #{link.latestTask.queuePosition}</span> : null}
+                              {link.latestTask.queuePosition ? <span className="text-sky-300">Queue #{link.latestTask.queuePosition}{link.latestTask.queueTotal ? `/${link.latestTask.queueTotal}` : ""}</span> : null}
+                              {formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes) && (
+                                <span className="text-amber-300">{formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes)}</span>
+                              )}
                             </div>
                           )}
                           <div className="space-y-1">
@@ -1522,8 +1759,221 @@ export default function GeminiPage() {
           </Card>
         </TabsContent>
 
-        {/* TAB 2: PARTNER KEYS VAULT + REPLACE / MERGE / SPLIT */}
+        {/* TAB 2: PARTNER KEYS VAULT + CHECKING LIST + REPLACE / MERGE / SPLIT */}
         <TabsContent value="keys" className="space-y-4">
+          {/* Batch Key Checker & Filterable Checking List */}
+          <Card className="glass-card border-purple-500/25 bg-gradient-to-br from-purple-950/20 via-black/30 to-blue-950/20">
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3">
+              <div>
+                <CardTitle className="text-base font-bold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  Key Checking List &amp; Live ETA Inspector
+                </CardTitle>
+                <CardDescription className="text-xs text-white/50">
+                  Paste up to 200 <code className="text-purple-300">G3M-...</code> or <code className="text-sky-300">YH-...</code> keys (or click <b>Batch Check All</b> below) to inspect balances, active tasks, queue positions, and estimated completion times, and filter by category.
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-white/15 text-white text-xs"
+                  onClick={() => syncAllKeysMutation.mutate()}
+                  disabled={syncAllKeysMutation.isPending}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${syncAllKeysMutation.isPending ? "animate-spin" : ""}`} />
+                  Check All Saved Keys
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold"
+                  onClick={() => batchCheckKeysMutation.mutate()}
+                  disabled={batchCheckKeysMutation.isPending || !batchCheckInput.trim()}
+                >
+                  {batchCheckKeysMutation.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Search className="w-3.5 h-3.5 mr-1.5" />}
+                  Check Pasted Keys
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Textarea
+                rows={3}
+                value={batchCheckInput}
+                onChange={(e) => setBatchCheckInput(e.target.value)}
+                placeholder={"Paste 1–200 G3M-... or YH-... keys here (one per line or space/comma separated)..."}
+                className="font-mono text-xs bg-black/40 border-white/10 text-white"
+              />
+
+              {batchCheckData && (
+                <div className="space-y-3 pt-2 border-t border-white/10">
+                  {(() => {
+                    const results = batchCheckData.results || [];
+                    const counts = {
+                      all: results.length,
+                      available: results.filter((r) => r.category === "available").length,
+                      refunded: results.filter((r) => r.category === "refunded").length,
+                      active: results.filter((r) => r.category === "active").length,
+                      used: results.filter((r) => r.category === "used").length,
+                      disabled: results.filter((r) => r.category === "disabled").length,
+                      invalid: results.filter((r) => r.category === "invalid").length,
+                    };
+                    const q = batchCheckSearch.trim().toLowerCase();
+                    const filteredResults = results.filter((r) => {
+                      if (batchCheckFilter !== "all" && r.category !== batchCheckFilter) return false;
+                      if (!q) return true;
+                      return (
+                        (r.key || "").toLowerCase().includes(q) ||
+                        (r.keyMask || r.key_mask || "").toLowerCase().includes(q) ||
+                        (r.label || "").toLowerCase().includes(q) ||
+                        (r.latest_task?.email || "").toLowerCase().includes(q) ||
+                        (r.category || "").toLowerCase().includes(q)
+                      );
+                    });
+
+                    const copyableKeys = filteredResults
+                      .map((r) => r.key || r.keyMask || r.key_mask || "")
+                      .filter((k) => k && !k.includes("…"));
+
+                    const categoryBadge = (cat: string) => {
+                      switch (cat) {
+                        case "available":
+                          return <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/35 text-[10px]">Available</Badge>;
+                        case "refunded":
+                          return <Badge className="bg-teal-500/20 text-teal-300 border-teal-500/35 text-[10px]">Refunded</Badge>;
+                        case "active":
+                          return <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/35 text-[10px]">Active Task</Badge>;
+                        case "used":
+                          return <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/35 text-[10px]">Used Up</Badge>;
+                        case "disabled":
+                          return <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/35 text-[10px]">Disabled</Badge>;
+                        default:
+                          return <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/35 text-[10px]">Invalid</Badge>;
+                      }
+                    };
+
+                    return (
+                      <>
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {([
+                              { id: "all", label: "All", count: counts.all },
+                              { id: "available", label: "Available", count: counts.available },
+                              { id: "refunded", label: "Refunded", count: counts.refunded },
+                              { id: "active", label: "Active", count: counts.active },
+                              { id: "used", label: "Used", count: counts.used },
+                              { id: "disabled", label: "Disabled", count: counts.disabled },
+                              { id: "invalid", label: "Invalid", count: counts.invalid },
+                            ] as const).map((f) => (
+                              <Button
+                                key={f.id}
+                                type="button"
+                                size="sm"
+                                variant={batchCheckFilter === f.id ? "default" : "outline"}
+                                onClick={() => setBatchCheckFilter(f.id)}
+                                className={
+                                  batchCheckFilter === f.id
+                                    ? "h-7 px-2.5 text-[11px] bg-purple-600 text-white"
+                                    : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/75 hover:text-white"
+                                }
+                              >
+                                {f.label}
+                                <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-black/30 font-mono text-[10px]">{f.count}</span>
+                              </Button>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1 sm:w-52">
+                              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40" />
+                              <Input
+                                value={batchCheckSearch}
+                                onChange={(e) => setBatchCheckSearch(e.target.value)}
+                                placeholder="Filter checking list..."
+                                className="h-8 pl-8 bg-black/30 border-white/10 text-white text-xs"
+                              />
+                            </div>
+                            {copyableKeys.length > 0 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs border-emerald-500/35 text-emerald-300"
+                                onClick={() => copyToClipboard(copyableKeys.join("\n"), `${copyableKeys.length} Filtered Key(s)`)}
+                              >
+                                <Copy className="w-3.5 h-3.5 mr-1" /> Copy ({copyableKeys.length})
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        {filteredResults.length === 0 ? (
+                          <div className="py-6 text-center text-white/40 text-xs">No keys match the selected filter.</div>
+                        ) : (
+                          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                            {filteredResults.map((item, idx) => {
+                              const displayKey = item.key || item.keyMask || item.key_mask || "Unknown";
+                              const etaBadge = formatEtaText(item.latest_task?.eta_min_minutes, item.latest_task?.eta_max_minutes);
+                              return (
+                                <div
+                                  key={`${displayKey}-${item.line}-${idx}`}
+                                  className="p-2.5 rounded-xl bg-black/35 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                >
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-[11px] font-mono text-white/40">#{item.line}</span>
+                                      {categoryBadge(item.category)}
+                                      <code className="font-mono text-xs text-white font-semibold break-all">{displayKey}</code>
+                                      {item.label && <span className="text-xs text-white/55">· {item.label}</span>}
+                                    </div>
+                                    <div className="flex items-center gap-3 text-[11px] font-mono text-white/60 flex-wrap">
+                                      {item.ok ? (
+                                        <span>
+                                          Remaining: <b className="text-emerald-400">{item.remaining ?? 0}</b> / {item.total ?? 0}
+                                          {typeof item.used === "number" ? ` (Used: ${item.used})` : ""}
+                                        </span>
+                                      ) : (
+                                        <span className="text-rose-300">{item.message || item.error_code || "Invalid key"}</span>
+                                      )}
+                                      {item.latest_task && (
+                                        <span className="text-sky-300 flex items-center gap-2 flex-wrap">
+                                          {item.latest_task.email ? <span>{item.latest_task.email}</span> : null}
+                                          <span>[{item.latest_task.status}]</span>
+                                          {item.latest_task.queue_position ? (
+                                            <span>
+                                              Queue #{item.latest_task.queue_position}
+                                              {item.latest_task.queue_total ? `/${item.latest_task.queue_total}` : ""}
+                                            </span>
+                                          ) : null}
+                                          {etaBadge && (
+                                            <Badge className="bg-amber-500/15 text-amber-200 border-amber-500/30 text-[10px]">
+                                              {etaBadge}
+                                            </Badge>
+                                          )}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {item.key && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-7 px-2 text-xs text-white/70 hover:text-white shrink-0"
+                                      onClick={() => copyToClipboard(item.key!, "Checked Key")}
+                                    >
+                                      <Copy className="w-3.5 h-3.5 mr-1" /> Copy
+                                    </Button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="glass-card border-white/10 bg-white/[0.02] lg:col-span-1">
               <CardHeader>
@@ -1590,6 +2040,43 @@ export default function GeminiPage() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([
+                      { id: "all", label: "All" },
+                      { id: "active", label: "Available" },
+                      { id: "in_progress", label: "In Queue / Running" },
+                      { id: "exhausted", label: "Used Up" },
+                      { id: "disabled", label: "Disabled / Invalid" },
+                      { id: "transformed", label: "Merged / Split" },
+                    ] as const).map((chip) => (
+                      <Button
+                        key={chip.id}
+                        type="button"
+                        size="sm"
+                        variant={partnerKeysFilter === chip.id ? "default" : "outline"}
+                        onClick={() => setPartnerKeysFilter(chip.id)}
+                        className={
+                          partnerKeysFilter === chip.id
+                            ? "h-7 px-2.5 text-[11px] bg-purple-600 text-white"
+                            : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/70 hover:text-white"
+                        }
+                      >
+                        {chip.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="relative w-full sm:w-52">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40" />
+                    <Input
+                      value={partnerKeysSearch}
+                      onChange={(e) => setPartnerKeysSearch(e.target.value)}
+                      placeholder="Filter saved keys..."
+                      className="h-8 pl-8 bg-black/30 border-white/10 text-white text-xs"
+                    />
+                  </div>
+                </div>
+
                 {selectedMergeIds.length >= 2 && (
                   <div className="p-3 rounded-xl bg-purple-950/35 border border-purple-500/30 flex flex-col sm:flex-row items-center gap-2">
                     <Input
@@ -1604,13 +2091,15 @@ export default function GeminiPage() {
                   </div>
                 )}
 
-                {partnerKeys.length === 0 ? (
+                {filteredPartnerKeys.length === 0 ? (
                   <div className="py-10 text-center text-white/40 text-sm">
-                    No partner CDKs saved yet. Add one on the left or via the link generator above.
+                    {partnerKeys.length === 0
+                      ? "No partner CDKs saved yet. Add one on the left or via the link generator above."
+                      : "No partner keys match the current filter."}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {partnerKeys.map((pk) => {
+                    {filteredPartnerKeys.map((pk) => {
                       const canSelectMerge = pk.status === "active" || pk.status === "exhausted";
                       const isChecked = selectedMergeIds.includes(pk.id);
                       const revealed = revealedKeys[pk.id];
@@ -1634,6 +2123,7 @@ export default function GeminiPage() {
                             <div className="space-y-1 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
                                 {statusBadge(pk.status)}
+                                {renderLiveTaskBadge(pk.latestTask)}
                                 <code className="font-mono text-xs text-white font-bold break-all">
                                   {revealed || pk.keyMask}
                                 </code>
@@ -1798,29 +2288,55 @@ export default function GeminiPage() {
             </Card>
 
             <Card className="glass-card border-white/10 bg-white/[0.02] lg:col-span-2">
-              <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <CardTitle className="text-base font-bold text-white">Live &amp; Recent Tasks</CardTitle>
-                  <CardDescription className="text-xs text-white/50">
-                    Tracks all tasks submitted via client links or admin console.
-                  </CardDescription>
+              <CardHeader className="flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base font-bold text-white">Live &amp; Recent Tasks</CardTitle>
+                    <CardDescription className="text-xs text-white/50">
+                      Tracks all tasks submitted via client links or admin console.
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={tasksSearch}
+                      onChange={(e) => setTasksSearch(e.target.value)}
+                      placeholder="Filter email / status..."
+                      className="w-48 bg-black/30 border-white/10 text-white text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-white/15 text-white text-xs"
+                      onClick={() => syncTasksMutation.mutate()}
+                      disabled={syncTasksMutation.isPending}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 mr-1 ${syncTasksMutation.isPending ? "animate-spin" : ""}`} /> Sync
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={tasksSearch}
-                    onChange={(e) => setTasksSearch(e.target.value)}
-                    placeholder="Filter email / status..."
-                    className="w-48 bg-black/30 border-white/10 text-white text-xs"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="border-white/15 text-white text-xs"
-                    onClick={() => syncTasksMutation.mutate()}
-                    disabled={syncTasksMutation.isPending}
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 mr-1 ${syncTasksMutation.isPending ? "animate-spin" : ""}`} /> Sync
-                  </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    { id: "all", label: "All" },
+                    { id: "active", label: "In Queue / Running" },
+                    { id: "success", label: "Activated" },
+                    { id: "failed", label: "Failed" },
+                    { id: "cancelled", label: "Cancelled" },
+                  ] as const).map((chip) => (
+                    <Button
+                      key={chip.id}
+                      type="button"
+                      size="sm"
+                      variant={tasksFilter === chip.id ? "default" : "outline"}
+                      onClick={() => setTasksFilter(chip.id)}
+                      className={
+                        tasksFilter === chip.id
+                          ? "h-7 px-2.5 text-[11px] bg-purple-600 text-white"
+                          : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/70 hover:text-white"
+                      }
+                    >
+                      {chip.label}
+                    </Button>
+                  ))}
                 </div>
               </CardHeader>
               <CardContent>
@@ -1828,7 +2344,11 @@ export default function GeminiPage() {
                   <div className="py-10 text-center text-white/40 text-sm">No Gemini activation tasks recorded yet.</div>
                 ) : (
                   <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
-                    {tasks.map((t) => (
+                    {tasks.map((t) => {
+                      const etaBadge = ["pending", "running", "queued"].includes(String(t.status || "").toLowerCase())
+                        ? formatEtaText(t.etaMinMinutes, t.etaMaxMinutes)
+                        : null;
+                      return (
                       <div key={t.id} className="p-3.5 rounded-2xl bg-black/30 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -1838,11 +2358,18 @@ export default function GeminiPage() {
                             {t.upstreamTaskId && (
                               <span className="text-[11px] font-mono text-purple-300/70">Upstream #{t.upstreamTaskId}</span>
                             )}
+                            {etaBadge && (
+                              <Badge className="bg-amber-500/15 text-amber-200 border-amber-500/30 text-[10px] font-mono">
+                                {etaBadge}
+                              </Badge>
+                            )}
                           </div>
                           <div className="flex items-center gap-3 text-xs text-white/50 flex-wrap">
                             <span className="font-mono">{t.keyMask}</span>
                             <span>Method: {t.verificationMethod}</span>
-                            {t.queuePosition ? <span>Queue pos: {t.queuePosition}</span> : null}
+                            {t.queuePosition ? (
+                              <span>Queue pos: #{t.queuePosition}{t.queueTotal ? `/${t.queueTotal}` : ""}</span>
+                            ) : null}
                             {t.refunded && <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/20 text-[10px]">Refunded</Badge>}
                           </div>
                           {(t.errorCode || t.message) && (
@@ -1863,7 +2390,8 @@ export default function GeminiPage() {
                           </Button>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </CardContent>
@@ -1882,8 +2410,46 @@ export default function GeminiPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-white/70">Partner API Base URL</Label>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <Label className="text-xs text-white/70">Partner API Base URL</Label>
+                    <a
+                      href="https://bullshit.services/g3m/api-docs"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] text-sky-300 hover:underline inline-flex items-center gap-1"
+                    >
+                      New API Docs <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={cfgApiBase === (data?.providerPresets?.defaultUrl || NEW_GEMINI_API_BASE) ? "default" : "outline"}
+                      onClick={() => setCfgApiBase(data?.providerPresets?.defaultUrl || NEW_GEMINI_API_BASE)}
+                      className={
+                        cfgApiBase === (data?.providerPresets?.defaultUrl || NEW_GEMINI_API_BASE)
+                          ? "h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-500 text-white"
+                          : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/75"
+                      }
+                    >
+                      New Provider (Default): bullshit.services
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={cfgApiBase === (data?.providerPresets?.legacyUrl || OLD_GEMINI_API_BASE) ? "default" : "outline"}
+                      onClick={() => setCfgApiBase(data?.providerPresets?.legacyUrl || OLD_GEMINI_API_BASE)}
+                      className={
+                        cfgApiBase === (data?.providerPresets?.legacyUrl || OLD_GEMINI_API_BASE)
+                          ? "h-7 px-2.5 text-[11px] bg-amber-600 hover:bg-amber-500 text-white"
+                          : "h-7 px-2.5 text-[11px] border-white/15 bg-black/25 text-white/75"
+                      }
+                    >
+                      Old Provider (Legacy): subcription.online
+                    </Button>
+                  </div>
                   <Input
                     value={cfgApiBase}
                     onChange={(e) => setCfgApiBase(e.target.value)}

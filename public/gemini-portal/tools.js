@@ -658,6 +658,7 @@
             if (k == null || seen[i]) return;
             seen[i] = 1;
             keyCache.set(k, { exists: !!it.exists, active: it.active !== false, credits: num(it.credits), total: num(it.total), hint: hintOf(k), open: !!it.open,
+              category: String(it.category || ''), latestTask: it.latest_task || null,
               merged: it.state === 'key_merged' || !!(it.msg && it.msg.code === 'key_merged'), at: now() });
           });
           var answered = Object.keys(seen).length;
@@ -917,7 +918,7 @@
       sending: false, cid: null, cidSig: '', cidAt: 0, rcid: null, rcidSig: '', rcidAt: 0,
       batch: null, creds: new Map(), credsTimer: 0, tracked: new Set(),
       pollT: 0, pollFails: 0, liveT: 0, liveFails: 0, liveOff: false, liveOn: false,
-      chk: { keys: [], issues: [], dupes: 0, over: 0, filter: 'all', running: false, tok: 0, done: 0, total: 0, wait: 0, stopped: null, ran: false, bad: null, lines: 0 },
+      chk: { keys: [], issues: [], dupes: 0, over: 0, filter: 'all', search: '', running: false, tok: 0, done: 0, total: 0, wait: 0, stopped: null, ran: false, bad: null, lines: 0 },
     };
 
     /* ---------- skeleton ---------- */
@@ -955,7 +956,7 @@
     var bChk = watchWidth(btn('btn btn--primary kt-btn-chk', null, 'refresh', function () { runChecker(); }));
     var chkIssues = h('div', { class: 'kt-issues', hidden: true });
     // the checker's output keeps its parts: the filter switch is never rebuilt, so its pill glides
-    var FILTERS = ['all', 'avail', 'used', 'missing', 'disabled'];
+    var FILTERS = ['all', 'avail', 'refunded', 'active', 'used', 'missing', 'disabled'];
     var chkTiles = h('div', { class: 'kt-tiles kt-tiles--3' });
     var chkProg = h('div', { class: 'kt-prog', 'aria-hidden': 'true', hidden: true }, h('i'));
     var fBtns = FILTERS.map(function (f) {
@@ -963,12 +964,13 @@
         h('span', { kt: f === 'all' ? 'kt_f_all' : 'kt_fl_' + f }), h('b', { class: 'mono', text: '0' })]);
     });
     var chkFilters = glassSwitch('kt-filters', 'kt_a_filter', fBtns, function (b) { setFilter(b.getAttribute('data-f')); });
+    var chkSearch = h('input', { type: 'search', class: 'input input--sm kt-chk-search', 'data-kt-ph': 'kt_chk_filter_ph', autocomplete: 'off', spellcheck: 'false', oninput: function () { S.chk.search = chkSearch.value.trim().toLowerCase(); paintChecker(); } });
     var chkCopy = btn('btn btn--ghost btn--sm', 'kt_copy_keys', 'copy', function () { copyShown(); });
     var chkExp = btn('btn btn--ghost btn--sm', 'kt_export', 'download', function () { exportChecker(); });
     var chkList = h('div', { class: 'kt-klist', role: 'list' });
     var chkOut = h('section', { class: 'kt-chk-out', hidden: true }, [
       chkTiles, chkProg,
-      h('div', { class: 'kt-chk-bar' }, [chkFilters, h('div', { class: 'kt-chk-acts' }, [chkCopy, chkExp])]),
+      h('div', { class: 'kt-chk-bar' }, [chkFilters, h('div', { class: 'kt-chk-acts' }, [chkSearch, chkCopy, chkExp])]),
       chkList,
     ]);
     var subCheck = h('div', { class: 'kt-sub', 'data-sub': 'check', hidden: true }, [
@@ -1983,11 +1985,23 @@
     }
     function classify(x) {
       if (!x) return 'pending';
-      if (x.bad || !x.exists) return 'missing';
-      if (!x.active) return 'disabled';
+      if (x.bad || !x.exists || x.category === 'invalid') return 'missing';
+      if (!x.active || x.category === 'disabled') return 'disabled';
+      if (x.category === 'active' || x.open) return 'active';
+      if (x.category === 'refunded') return 'refunded';
+      if (x.category === 'used') return 'used';
+      if (x.category === 'available') return 'avail';
       return x.credits >= S.cost - 1e-9 ? 'avail' : 'used';
     }
-    var CSTATE = { avail: ['ok', 'kt_f_avail'], used: ['warn', 'kt_f_used'], missing: ['err', 'kt_f_missing'], disabled: ['err', 'kt_f_disabled'], pending: ['q', 'kt_f_pending'] };
+    var CSTATE = {
+      avail: ['ok', 'kt_f_avail'],
+      refunded: ['ok', 'kt_f_refunded'],
+      active: ['run', 'kt_f_active'],
+      used: ['warn', 'kt_f_used'],
+      missing: ['err', 'kt_f_missing'],
+      disabled: ['err', 'kt_f_disabled'],
+      pending: ['q', 'kt_f_pending'],
+    };
     function setFilter(f) {
       if (FILTERS.indexOf(f) < 0) f = 'all';
       S.chk.filter = f;
@@ -2035,13 +2049,13 @@
       var wasHidden = chkOut.hidden;
       chkOut.hidden = false;
       var items = chkItems();
-      var n = { all: items.length, avail: 0, used: 0, missing: 0, disabled: 0, pending: 0 }, credits = 0;
-      items.forEach(function (it) { n[it.cls]++; if (it.cls === 'avail' || it.cls === 'used') credits += it.x.credits; });
+      var n = { all: items.length, avail: 0, refunded: 0, active: 0, used: 0, missing: 0, disabled: 0, pending: 0 }, credits = 0;
+      items.forEach(function (it) { n[it.cls]++; if (it.x && it.x.exists && !it.x.bad && it.x.active) credits += it.x.credits; });
       var checked = items.length - n.pending;
       clear(chkTiles);
       add(chkTiles, [
         h('div', { class: 'kt-tile' }, [h('b', { class: 'mono', text: checked + (n.pending ? ' / ' + items.length : '') }), h('span', { kt: 'kt_tile_checked' })]),
-        h('div', { class: 'kt-tile is-ok' }, [h('b', { class: 'mono', text: String(n.avail) }), h('span', { kt: 'kt_tile_valid' })]),
+        h('div', { class: 'kt-tile is-ok' }, [h('b', { class: 'mono', text: String(n.avail + n.refunded) }), h('span', { kt: 'kt_tile_valid' })]),
         h('div', { class: 'kt-tile is-run' }, [h('b', { class: 'mono', text: fmtN(credits) }), h('span', { kt: 'kt_tile_credits' })]),
       ]);
       chkProg.hidden = !C.running;
@@ -2058,7 +2072,12 @@
       syncSwitch(chkFilters);
       filterEdges();
       if (wasHidden) requestAnimationFrame(function () { syncSwitch(chkFilters); filterEdges(); });
-      var shown = items.filter(function (it) { return C.filter === 'all' || it.cls === C.filter; });
+      var q = C.search || '';
+      var shown = items.filter(function (it) {
+        if (C.filter !== 'all' && it.cls !== C.filter) return false;
+        if (q && it.key.toLowerCase().indexOf(q) < 0 && it.hint.toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
       C.shown = shown;
       chkCopy.disabled = !shown.length;
       chkExp.disabled = C.running;
@@ -2066,7 +2085,9 @@
       // while a long check is still filling in the rest of the list
       var want = shown.map(function (it) {
         var x = it.x;
-        var sig = [it.i, it.cls, x ? x.credits + '/' + x.total + (x.merged ? 'm' : '') : '', LANG()].join('|');
+        var lt = x && x.latestTask;
+        var ltSig = lt ? [lt.status, lt.queue_position, lt.eta_min_minutes, lt.eta_max_minutes].join(':') : '';
+        var sig = [it.i, it.cls, x ? x.credits + '/' + x.total + (x.merged ? 'm' : '') + ':' + ltSig : '', LANG()].join('|');
         var c = chkRows.get(it.key);
         if (!c || c.sig !== sig) { c = { sig: sig, el: kRow(it) }; chkRows.set(it.key, c); }
         return c.el;
@@ -2100,11 +2121,23 @@
           cp.classList.add('is-copied'); setTimeout(function () { cp.classList.remove('is-copied'); }, 1400);
         });
       } }, [ico('copy'), ico('check', 'kt-ico--done')]);
-      var use = it.cls === 'avail' ? btn('btn btn--quiet btn--sm kt-use', 'kt_use_key', 'arrow', function () { try { if (CTX.useKey) CTX.useKey(it.key); } catch (e) { /* ignore */ } }, true) : null;
+      var canUse = (it.cls === 'avail' || it.cls === 'refunded' || (it.cls === 'active' && x && x.credits > 0));
+      var use = canUse ? btn('btn btn--quiet btn--sm kt-use', 'kt_use_key', 'arrow', function () { try { if (CTX.useKey) CTX.useKey(it.key); } catch (e) { /* ignore */ } }, true) : null;
+      var lt = x && x.latestTask;
+      var metaBits = [];
+      if (lt && lt.queue_position) metaBits.push(T('kt_chk_queue', { p: lt.queue_position + (lt.queue_total ? '/' + lt.queue_total : '') }));
+      if (lt && (lt.eta_min_minutes != null || lt.eta_max_minutes != null)) {
+        var mn = lt.eta_min_minutes != null ? Number(lt.eta_min_minutes) : Number(lt.eta_max_minutes);
+        var mx = lt.eta_max_minutes != null ? Number(lt.eta_max_minutes) : mn;
+        metaBits.push(mn === mx ? T('kt_eta_single', { n: mn }) : T('kt_eta_range', { min: Math.min(mn, mx), max: Math.max(mn, mx) }));
+      }
       var row = h('div', { class: 'kt-krow is-' + st[0], role: 'listitem' }, [
         h('span', { class: 'kt-krow__n mono', text: String(it.i) }),
         h('span', { class: 'kt-krow__key' }, [h('bdi', { class: 'mono', dir: 'ltr', text: it.hint }), cp]),
-        h('span', { class: 'kt-krow__st' }, chip(st[0], x && x.bad ? T('kt_tr_f_bad') : (x && x.merged ? T('kt_k_merged') : T(st[1])))),
+        h('span', { class: 'kt-krow__st' }, [
+          chip(st[0], x && x.bad ? T('kt_tr_f_bad') : (x && x.merged ? T('kt_k_merged') : T(st[1]))),
+          metaBits.length ? h('small', { class: 'kt-krow__eta mono', text: metaBits.join(' · ') }) : null,
+        ]),
         h('span', { class: 'kt-krow__cr mono', dir: 'ltr' }, [h('b', { text: credits }), x && x.exists && !x.bad ? h('small', { kt: 'kt_credits_word' }) : null]),
         h('span', { class: 'kt-krow__act' }, use),
       ]);

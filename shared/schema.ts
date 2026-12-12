@@ -911,7 +911,7 @@ export const geminiClientLinks = pgTable("gemini_client_links", {
   isFrozen: boolean("is_frozen").notNull().default(false),
   freezeReason: text("freeze_reason"), // manual | expired | null
   frozenAt: timestamp("frozen_at"),
-  idleLimitSeconds: integer("idle_limit_seconds"), // e.g. 172800 (48h) for links created with countdown timer
+  idleLimitSeconds: integer("idle_limit_seconds"), // e.g. 86400 (24h) for links created with countdown timer
   idleElapsedSeconds: integer("idle_elapsed_seconds").notNull().default(0),
   idleClockStartedAt: timestamp("idle_clock_started_at"),
   notes: text("notes"),
@@ -941,6 +941,8 @@ export const geminiTasks = pgTable("gemini_tasks", {
   charged: integer("charged").notNull().default(1),
   queuePosition: integer("queue_position"),
   queueTotal: integer("queue_total"),
+  etaMinMinutes: integer("eta_min_minutes"),
+  etaMaxMinutes: integer("eta_max_minutes"),
   lastSyncedAt: timestamp("last_synced_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),

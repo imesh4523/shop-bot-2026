@@ -8,6 +8,8 @@ import { geminiPartnerKeys, geminiClientLinks, geminiTasks, geminiCdkOperations 
 import {
   GeminiService,
   GEMINI_KEY_REGEX,
+  DEFAULT_GEMINI_API_BASE,
+  LEGACY_GEMINI_API_BASE,
   UpstreamApiError,
   mapTaskToPortalJson,
   mapUpstreamErrorCode,
@@ -379,6 +381,10 @@ export function registerGeminiRoutes(
 
       res.json({
         config,
+        providerPresets: {
+          defaultUrl: DEFAULT_GEMINI_API_BASE,
+          legacyUrl: LEGACY_GEMINI_API_BASE,
+        },
         queue,
         stats: {
           partnerKeysCount: partnerKeys.length,
@@ -461,6 +467,30 @@ export function registerGeminiRoutes(
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Failed to batch check partner keys" });
+    }
+  });
+
+  app.post("/api/admin/gemini/keys/batch-check", isAuth, async (req, res) => {
+    try {
+      const rawText = String(req.body?.keysText || "").trim();
+      const rawArr = Array.isArray(req.body?.keys) ? req.body.keys : [];
+      const keys: string[] = rawArr.length
+        ? rawArr.map((x: any) => String(x || "").trim()).filter(Boolean)
+        : rawText
+            .split(/[\r\n,;\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+      if (!keys.length) {
+        return res.status(400).json({ message: "Please paste at least one G3M-... or YH-... key to check" });
+      }
+      if (keys.length > 200) {
+        return res.status(400).json({ message: "Maximum 200 keys can be checked per batch" });
+      }
+      const result = await GeminiService.adminBatchCheckKeys(keys);
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to batch check keys" });
     }
   });
 

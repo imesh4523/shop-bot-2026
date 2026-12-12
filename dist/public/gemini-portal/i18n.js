@@ -179,6 +179,8 @@ window.I18N = {
     svc_full:{ en:'Full activation', vi:'Kích hoạt đầy đủ', zh:'完整订阅', ar:'تفعيل كامل', ru:'Полная активация', id:'Aktivasi penuh' },
     q_ahead:{ en:'In queue · {n} ahead of you', vi:'Đang chờ · còn {n} tác vụ phía trước', zh:'排队中 · 前面还有 {n} 个任务', ar:'في الانتظار · أمامك {n}', ru:'В очереди · перед вами {n}', id:'Antre · {n} di depan Anda' },
     q_in:{ en:'In queue', vi:'Đang chờ', zh:'排队中', ar:'في الانتظار', ru:'В очереди', id:'Antre' },
+    eta_range:{ en:'Est. ~{min}–{max} min', vi:'Dự kiến ~{min}–{max} phút', zh:'预计 ~{min}–{max} 分钟', ar:'الوقت المتوقع ~{min}–{max} د', ru:'Ожидание ~{min}–{max} мин', id:'Est. ~{min}–{max} mnt' },
+    eta_single:{ en:'Est. ~{n} min', vi:'Dự kiến ~{n} phút', zh:'预计 ~{n} 分钟', ar:'الوقت المتوقع ~{n} د', ru:'Ожидание ~{n} мин', id:'Est. ~{n} mnt' },
     q_waiting:{ en:'Waiting for an automation device to be ready', vi:'Đang chờ thiết bị tự động sẵn sàng', zh:'等待自动化设备就绪', ar:'بانتظار جاهزية جهاز الأتمتة', ru:'Ожидание готовности устройства', id:'Menunggu perangkat otomatis siap' },
 
     /* ---- progress steps (keys seen on live tasks) ---- */
