@@ -10,6 +10,7 @@ import {
   GEMINI_KEY_REGEX,
   DEFAULT_GEMINI_API_BASE,
   LEGACY_GEMINI_API_BASE,
+  normalizeProviderUrl,
   UpstreamApiError,
   mapTaskToPortalJson,
   mapUpstreamErrorCode,
@@ -366,14 +367,22 @@ export function registerGeminiRoutes(
   app.get("/api/admin/gemini/overview", isAuth, async (_req, res) => {
     try {
       await GeminiService.ensureTables();
-      const [config, queue, partnerKeys, clientLinks, recentTasks, operations] = await Promise.all([
-        GeminiService.getConfig(),
+      const config = await GeminiService.getConfig(true);
+      const activeProvider = normalizeProviderUrl(config.apiBaseUrl);
+      const [queue, partnerKeys, clientLinks, allRecentTasks, allOperations] = await Promise.all([
         GeminiService.getSharedQueue(false),
-        GeminiService.listPartnerKeys(),
-        GeminiService.listClientLinks(),
-        db.select().from(geminiTasks).orderBy(desc(geminiTasks.createdAt)).limit(100),
-        db.select().from(geminiCdkOperations).orderBy(desc(geminiCdkOperations.createdAt)).limit(50),
+        GeminiService.listPartnerKeys(activeProvider),
+        GeminiService.listClientLinks(activeProvider),
+        db.select().from(geminiTasks).orderBy(desc(geminiTasks.createdAt)).limit(300),
+        db.select().from(geminiCdkOperations).orderBy(desc(geminiCdkOperations.createdAt)).limit(100),
       ]);
+
+      const recentTasks = allRecentTasks
+        .filter((t) => normalizeProviderUrl(t.providerUrl || LEGACY_GEMINI_API_BASE) === activeProvider)
+        .slice(0, 100);
+      const operations = allOperations
+        .filter((op) => normalizeProviderUrl(op.providerUrl || LEGACY_GEMINI_API_BASE) === activeProvider)
+        .slice(0, 50);
 
       const totalPartnerUses = partnerKeys
         .filter((k) => k.status === "active" || k.status === "exhausted")
@@ -403,6 +412,18 @@ export function registerGeminiRoutes(
       });
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Failed to load Gemini overview" });
+    }
+  });
+
+  app.post("/api/admin/gemini/lookup-hash", isAuth, (req, res) => {
+    try {
+      const raw = String(req.body?.query || "").trim();
+      if (!raw) return res.json({ keyHash: null, normalized: "" });
+      const clean = normalizeKeyInput(raw.replace(/^https?:\/\/[^/]+\/(?:service-activation-gemini-com-)?/i, ""));
+      const keyHash = clean ? hashGeminiKey(clean) : null;
+      res.json({ keyHash, normalized: clean });
+    } catch {
+      res.json({ keyHash: null, normalized: "" });
     }
   });
 
@@ -666,12 +687,17 @@ export function registerGeminiRoutes(
   app.post("/api/admin/gemini/tasks/sync", isAuth, async (_req, res) => {
     try {
       await GeminiService.ensureTables();
-      const activeTasks = await db
+      const cfg = await GeminiService.getConfig();
+      const activeProvider = normalizeProviderUrl(cfg.apiBaseUrl);
+      const allActiveTasks = await db
         .select()
         .from(geminiTasks)
         .where(inArray(geminiTasks.status, ["pending", "running", "unknown"]))
         .orderBy(desc(geminiTasks.createdAt))
         .limit(200);
+      const activeTasks = allActiveTasks.filter(
+        (t) => normalizeProviderUrl(t.providerUrl || LEGACY_GEMINI_API_BASE) === activeProvider,
+      );
       const synced = await GeminiService.syncMultipleTasks(activeTasks);
       res.json({ success: true, syncedCount: synced.length });
     } catch (err: any) {

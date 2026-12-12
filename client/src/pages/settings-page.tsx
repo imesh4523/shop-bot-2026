@@ -1197,50 +1197,73 @@ export default function SettingsPage() {
 
 
   return (
-    <div className="space-y-10 animate-in">
-      <div className="flex items-center justify-between">
+    <div className="space-y-8 animate-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h1 className="text-5xl font-black tracking-tighter text-white drop-shadow-2xl">
           Settings
         </h1>
-        <div className="glass-panel px-6 py-2.5 rounded-full flex items-center gap-3 text-sm font-bold text-white shadow-lg border-white/20">
-          <Bot className="w-5 h-5 text-purple-400" />
-          Bot Configuration
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="glass-panel p-1.5 rounded-full flex items-center gap-1 text-xs font-bold text-white shadow-lg border-indigo-400/30 bg-indigo-950/50">
+            <span className="px-2.5 py-1 flex items-center gap-1.5 text-indigo-200">
+              <Bot className="w-4 h-4 text-indigo-400" />
+              Telegram UI:
+            </span>
+            <button
+              type="button"
+              disabled={botUiThemeMutation.isPending}
+              onClick={() => {
+                setBotUiTheme("insight");
+                botUiThemeMutation.mutate("insight");
+              }}
+              className={`px-3 py-1.5 rounded-full transition-all font-extrabold ${
+                botUiTheme === "insight"
+                  ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/40"
+                  : "text-white/60 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              🔥 Insight UI
+            </button>
+            <button
+              type="button"
+              disabled={botUiThemeMutation.isPending}
+              onClick={() => {
+                setBotUiTheme("classic");
+                botUiThemeMutation.mutate("classic");
+              }}
+              className={`px-3 py-1.5 rounded-full transition-all font-extrabold ${
+                botUiTheme === "classic"
+                  ? "bg-purple-500 text-white shadow-md shadow-purple-500/40"
+                  : "text-white/60 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              🖼️ Classic UI
+            </button>
+          </div>
+          <div className="glass-panel px-5 py-2.5 rounded-full flex items-center gap-2.5 text-sm font-bold text-white shadow-lg border-white/20">
+            <Bot className="w-4 h-4 text-purple-400" />
+            Bot Configuration
+          </div>
         </div>
       </div>
 
       <div className="max-w-2xl space-y-6">
-        {/* PayHere Quick Link Banner */}
-        <Link href="/imeshadmindashbord/payhere">
-          <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-teal-950/40 to-black/60 border border-emerald-500/30 hover:border-emerald-400/60 transition-all cursor-pointer shadow-lg flex items-center justify-between group">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform">
-                <CreditCard className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-sm font-black text-white flex items-center gap-2">
-                  PayHere Host Gateway & Pairing Center
-                  <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30">1-Click Setup</span>
-                </p>
-                <p className="text-xs text-white/50">Manage PayHere Merchant ID, Secret & pair with <code>imhost</code> approved domain</p>
-              </div>
-            </div>
-            <ArrowRight className="w-5 h-5 text-emerald-400 group-hover:translate-x-1 transition-transform" />
-          </div>
-        </Link>
-
-        {/* Telegram Bot UI Theme Selector Card */}
-        <Card className="glass-card border-0 bg-gradient-to-br from-indigo-950/40 via-background/80 to-indigo-900/20 border border-indigo-500/20 shadow-2xl">
+        {/* Telegram Bot UI Theme Selector Card (Pinned at Top) */}
+        <Card className="glass-card border-0 bg-gradient-to-br from-indigo-950/60 via-background/85 to-indigo-900/30 border-2 border-indigo-400/40 shadow-2xl">
           <CardHeader>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <CardTitle className="text-2xl font-bold flex items-center gap-2 text-white">
                 <Bot className="w-6 h-6 text-indigo-400" />
                 Telegram Bot UI Theme
               </CardTitle>
               <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                Live Switcher
+                {botUiThemeMutation.isPending
+                  ? "Saving..."
+                  : botUiTheme === "insight"
+                    ? "Active: Insight Minimal UI"
+                    : "Active: Classic Banner UI"}
               </span>
             </div>
-            <CardDescription className="text-white/60">
+            <CardDescription className="text-white/70">
               Switch live at any time between your original banner bot interface and the new compact Insight UI. Zero data loss.
             </CardDescription>
           </CardHeader>
@@ -1248,6 +1271,7 @@ export default function SettingsPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div
                 onClick={() => {
+                  if (botUiThemeMutation.isPending) return;
                   setBotUiTheme("insight");
                   botUiThemeMutation.mutate("insight");
                 }}
@@ -1276,6 +1300,7 @@ export default function SettingsPage() {
 
               <div
                 onClick={() => {
+                  if (botUiThemeMutation.isPending) return;
                   setBotUiTheme("classic");
                   botUiThemeMutation.mutate("classic");
                 }}
@@ -1304,6 +1329,25 @@ export default function SettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        {/* PayHere Quick Link Banner */}
+        <Link href="/imeshadmindashbord/payhere">
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-teal-950/40 to-black/60 border border-emerald-500/30 hover:border-emerald-400/60 transition-all cursor-pointer shadow-lg flex items-center justify-between group">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform">
+                <CreditCard className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-black text-white flex items-center gap-2">
+                  PayHere Host Gateway & Pairing Center
+                  <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30">1-Click Setup</span>
+                </p>
+                <p className="text-xs text-white/50">Manage PayHere Merchant ID, Secret & pair with <code>imhost</code> approved domain</p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 text-emerald-400 group-hover:translate-x-1 transition-transform" />
+          </div>
+        </Link>
 
         {/* Storefront Theme Selector Card */}
         <Card className="glass-card border-0 bg-gradient-to-br from-purple-950/40 via-background/80 to-purple-900/20 border border-purple-500/20 shadow-2xl">

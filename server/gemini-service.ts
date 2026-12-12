@@ -17,6 +17,17 @@ import { sendAdminPushNotification } from "./push-notifications";
 
 export const DEFAULT_GEMINI_API_BASE = "https://bullshit.services/api/v1/gemini-3m";
 export const LEGACY_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
+
+export function normalizeProviderUrl(url?: string | null): string {
+  const trimmed = String(url || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_GEMINI_API_BASE;
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
 const DEFAULT_LINK_IDLE_LIMIT_SECONDS = 24 * 3600; // 24 hours idle validity window
 const ACTIVE_TASK_STATUSES = ["pending", "running", "queued", "unknown"];
 const GEMINI_PEPPER =
@@ -358,7 +369,7 @@ export class GeminiService {
   public static async ensureTables(): Promise<void> {
     if (this.tablesEnsured) return;
     try {
-      await db.execute(sql`
+      await pool.query(`
         CREATE TABLE IF NOT EXISTS gemini_partner_keys (
           id SERIAL PRIMARY KEY,
           label TEXT,
@@ -449,6 +460,45 @@ export class GeminiService {
         ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS idle_clock_started_at TIMESTAMP;
         ALTER TABLE gemini_tasks ADD COLUMN IF NOT EXISTS eta_min_minutes INTEGER;
         ALTER TABLE gemini_tasks ADD COLUMN IF NOT EXISTS eta_max_minutes INTEGER;
+        ALTER TABLE gemini_partner_keys ADD COLUMN IF NOT EXISTS provider_url TEXT;
+        ALTER TABLE gemini_client_links ADD COLUMN IF NOT EXISTS provider_url TEXT;
+        ALTER TABLE gemini_tasks ADD COLUMN IF NOT EXISTS provider_url TEXT;
+        ALTER TABLE gemini_cdk_operations ADD COLUMN IF NOT EXISTS provider_url TEXT;
+
+        UPDATE gemini_partner_keys
+        SET provider_url = CASE
+          WHEN created_at < '2026-12-12T00:00:00Z'::timestamp THEN '${LEGACY_GEMINI_API_BASE}'
+          ELSE '${DEFAULT_GEMINI_API_BASE}'
+        END
+        WHERE provider_url IS NULL;
+
+        UPDATE gemini_client_links cl
+        SET provider_url = COALESCE(
+          (SELECT pk.provider_url FROM gemini_partner_keys pk WHERE pk.id = cl.partner_key_id LIMIT 1),
+          CASE
+            WHEN cl.created_at < '2026-12-12T00:00:00Z'::timestamp THEN '${LEGACY_GEMINI_API_BASE}'
+            ELSE '${DEFAULT_GEMINI_API_BASE}'
+          END
+        )
+        WHERE cl.provider_url IS NULL;
+
+        UPDATE gemini_tasks t
+        SET provider_url = COALESCE(
+          (SELECT cl.provider_url FROM gemini_client_links cl WHERE cl.id = t.client_link_id LIMIT 1),
+          (SELECT pk.provider_url FROM gemini_partner_keys pk WHERE pk.id = t.partner_key_id LIMIT 1),
+          CASE
+            WHEN t.created_at < '2026-12-12T00:00:00Z'::timestamp THEN '${LEGACY_GEMINI_API_BASE}'
+            ELSE '${DEFAULT_GEMINI_API_BASE}'
+          END
+        )
+        WHERE t.provider_url IS NULL;
+
+        UPDATE gemini_cdk_operations
+        SET provider_url = CASE
+          WHEN created_at < '2026-12-12T00:00:00Z'::timestamp THEN '${LEGACY_GEMINI_API_BASE}'
+          ELSE '${DEFAULT_GEMINI_API_BASE}'
+        END
+        WHERE provider_url IS NULL;
       `);
       this.tablesEnsured = true;
     } catch (err: any) {
@@ -1274,6 +1324,9 @@ export class GeminiService {
       }
     }
 
+    const cfg = await this.getConfig();
+    const activeProvider = normalizeProviderUrl(cfg.apiBaseUrl);
+
     const [existing] = await db
       .select()
       .from(geminiPartnerKeys)
@@ -1288,6 +1341,7 @@ export class GeminiService {
           notes: opts.notes !== undefined ? opts.notes : existing.notes,
           partnerCdkEncrypted: encrypted,
           keyMask,
+          providerUrl: activeProvider,
           product: verifiedUpstream ? product : existing.product,
           totalUses: verifiedUpstream ? totalUses : existing.totalUses,
           usedUses: verifiedUpstream ? usedUses : existing.usedUses,
@@ -1309,6 +1363,7 @@ export class GeminiService {
         partnerCdkEncrypted: encrypted,
         keyHash,
         keyMask,
+        providerUrl: activeProvider,
         product,
         totalUses,
         usedUses,
@@ -1526,7 +1581,7 @@ export class GeminiService {
     }
   }
 
-  public static async listPartnerKeys(): Promise<
+  public static async listPartnerKeys(providerUrl?: string): Promise<
     Array<Omit<GeminiPartnerKeyRow, "partnerCdkEncrypted"> & { linkCount: number; latestTask: any | null }>
   > {
     await this.ensureTables();
@@ -1535,11 +1590,15 @@ export class GeminiService {
       db.select().from(geminiClientLinks),
       this.getLatestTasksMap("partner_key_id"),
     ]);
+    const targetProvider = providerUrl ? normalizeProviderUrl(providerUrl) : null;
+    const filteredRows = targetProvider
+      ? rows.filter((r) => normalizeProviderUrl(r.providerUrl || LEGACY_GEMINI_API_BASE) === targetProvider)
+      : rows;
     const countMap = new Map<number, number>();
     for (const l of links) {
       countMap.set(l.partnerKeyId, (countMap.get(l.partnerKeyId) || 0) + 1);
     }
-    return rows.map(({ partnerCdkEncrypted: _enc, ...rest }) => ({
+    return filteredRows.map(({ partnerCdkEncrypted: _enc, ...rest }) => ({
       ...rest,
       linkCount: countMap.get(rest.id) || 0,
       latestTask: latestTaskMap.get(rest.id) || null,
@@ -1608,10 +1667,15 @@ export class GeminiService {
     results: any[];
   }> {
     await this.ensureTables();
-    const activeRows = await db
+    const cfg = await this.getConfig();
+    const targetProvider = normalizeProviderUrl(cfg.apiBaseUrl);
+    const allActiveRows = await db
       .select()
       .from(geminiPartnerKeys)
       .where(inArray(geminiPartnerKeys.status, ["active", "exhausted", "disabled", "invalid"]));
+    const activeRows = allActiveRows.filter(
+      (r) => normalizeProviderUrl(r.providerUrl || LEGACY_GEMINI_API_BASE) === targetProvider,
+    );
     const emptySummary = { total: 0, available: 0, refunded: 0, active: 0, used: 0, disabled: 0, invalid: 0 };
     if (!activeRows.length) return { synced: 0, has_active: false, summary: emptySummary, results: [] };
 
@@ -1885,6 +1949,7 @@ export class GeminiService {
       outputKeysJson: [{ id: newKey.id, keyMask: newKey.keyMask, remaining: issued.remaining }],
       totalRemaining: Number(res.data?.total_remaining ?? issued.remaining ?? 0),
       performedBy: "admin",
+      providerUrl: normalizeProviderUrl(oldRow.providerUrl || (await this.getConfig()).apiBaseUrl),
     });
 
     return { newKey, rawNewCdk: issued.cdk, migratedLinks: updatedLinks.length };
@@ -1928,6 +1993,7 @@ export class GeminiService {
       outputKeysJson: [{ id: newKey.id, keyMask: newKey.keyMask, remaining: issued.remaining }],
       totalRemaining: Number(res.data?.total_remaining ?? issued.remaining ?? 0),
       performedBy: "admin",
+      providerUrl: normalizeProviderUrl(rows[0]?.providerUrl || (await this.getConfig()).apiBaseUrl),
     });
 
     return {
@@ -1988,6 +2054,7 @@ export class GeminiService {
       outputKeysJson: saved.map((s) => ({ id: s.row.id, keyMask: s.row.keyMask, remaining: s.remaining })),
       totalRemaining: Number(res.data?.total_remaining ?? 0),
       performedBy: "admin",
+      providerUrl: normalizeProviderUrl(sourceRow.providerUrl || (await this.getConfig()).apiBaseUrl),
     });
 
     return {
@@ -2053,6 +2120,9 @@ export class GeminiService {
     const fullSlug = `service-activation-gemini-com-${accessKey}`;
     const keyHash = hashGeminiKey(accessKey);
 
+    const cfg = await this.getConfig();
+    const activeProvider = normalizeProviderUrl(partnerRow.providerUrl || cfg.apiBaseUrl);
+
     const [created] = await db
       .insert(geminiClientLinks)
       .values({
@@ -2068,6 +2138,7 @@ export class GeminiService {
         idleLimitSeconds: DEFAULT_LINK_IDLE_LIMIT_SECONDS,
         idleElapsedSeconds: 0,
         idleClockStartedAt: new Date(),
+        providerUrl: activeProvider,
         notes: input.notes?.trim() || null,
       })
       .returning();
@@ -2076,7 +2147,7 @@ export class GeminiService {
     return { link: created, partnerKey: safePartner };
   }
 
-  public static async listClientLinks(): Promise<any[]> {
+  public static async listClientLinks(providerUrl?: string): Promise<any[]> {
     await this.ensureTables();
     await this.reconcileExpiredLinks().catch(() => {});
     const [links, pKeys, latestTaskMap, activeLinkIds] = await Promise.all([
@@ -2090,7 +2161,14 @@ export class GeminiService {
       const { partnerCdkEncrypted: _enc, ...rest } = p;
       pMap.set(p.id, rest);
     }
-    return links.map((l) => ({
+    const targetProvider = providerUrl ? normalizeProviderUrl(providerUrl) : null;
+    const filteredLinks = targetProvider
+      ? links.filter((l) => {
+          const effectiveProvider = l.providerUrl || pMap.get(l.partnerKeyId)?.providerUrl || LEGACY_GEMINI_API_BASE;
+          return normalizeProviderUrl(effectiveProvider) === targetProvider;
+        })
+      : links;
+    return filteredLinks.map((l) => ({
       ...l,
       partnerKey: pMap.get(l.partnerKeyId) || null,
       latestTask: latestTaskMap.get(l.id) || null,
@@ -2665,6 +2743,10 @@ export class GeminiService {
         if (autoSaved) linkedPartnerKeyId = autoSaved.id;
       }
 
+      const cfg = await this.getConfig();
+      const taskProviderUrl = normalizeProviderUrl(
+        resolved.clientLinkRow?.providerUrl || resolved.partnerKeyRow?.providerUrl || cfg.apiBaseUrl,
+      );
       const publicId = makeTaskPublicId(Number(t.task_id));
       const [saved] = await db
         .insert(geminiTasks)
@@ -2683,6 +2765,7 @@ export class GeminiService {
           queueTotal: t.queue_total ?? null,
           etaMinMinutes: t.eta_min_minutes ?? null,
           etaMaxMinutes: t.eta_max_minutes ?? null,
+          providerUrl: taskProviderUrl,
           refunded: false,
           charged: 1,
           lastSyncedAt: new Date(),
@@ -2942,6 +3025,7 @@ export class GeminiService {
                 queueTotal: ut.queue_total ?? null,
                 etaMinMinutes: ut.eta_min_minutes ?? null,
                 etaMaxMinutes: ut.eta_max_minutes ?? null,
+                providerUrl: normalizeProviderUrl(resolved.partnerKeyRow?.providerUrl || (await this.getConfig()).apiBaseUrl),
                 lastSyncedAt: new Date(),
               });
             }
@@ -3314,6 +3398,11 @@ export class GeminiService {
               queueTotal: ct.queue_total ?? null,
               etaMinMinutes: ct.eta_min_minutes ?? null,
               etaMaxMinutes: ct.eta_max_minutes ?? null,
+              providerUrl: normalizeProviderUrl(
+                rr.resolved.clientLinkRow?.providerUrl ||
+                  rr.resolved.partnerKeyRow?.providerUrl ||
+                  (await this.getConfig()).apiBaseUrl,
+              ),
               refunded: false,
               charged: 1,
               lastSyncedAt: new Date(),
@@ -3413,6 +3502,7 @@ export class GeminiService {
       clientMergeId: clientMergeId || null,
       totalRemaining: Number(res.data?.total_remaining ?? issued.remaining ?? 0),
       performedBy: "portal",
+      providerUrl: normalizeProviderUrl((await this.getConfig()).apiBaseUrl),
     });
 
     return {

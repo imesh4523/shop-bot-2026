@@ -59,12 +59,14 @@ const OLD_GEMINI_API_BASE = "https://subcription.online/api/v1/gemini-3m";
 interface PartnerKey {
   id: number;
   label: string | null;
+  keyHash?: string;
   keyMask: string;
   product: string;
   totalUses: number;
   usedUses: number;
   remainingUses: number;
   status: string;
+  providerUrl?: string | null;
   notes: string | null;
   linkCount: number;
   lastCheckedAt: string | null;
@@ -87,11 +89,13 @@ interface ClientLink {
   id: number;
   partnerKeyId: number;
   accessKey: string;
+  keyHash?: string;
   fullSlug: string;
   clientName: string | null;
   maxUses: number;
   usedUses: number;
   status: string;
+  providerUrl?: string | null;
   isFrozen?: boolean;
   freezeReason?: string | null;
   frozenAt?: string | null;
@@ -205,7 +209,7 @@ interface OverviewResponse {
 
 export default function GeminiPage() {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("history");
+  const [activeTab, setActiveTab] = useState("active_links");
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
   // Instant Client Link Generator state
@@ -237,6 +241,7 @@ export default function GeminiPage() {
   const [splitOutputModal, setSplitOutputModal] = useState<Array<{ rawCdk: string; remaining: number }> | null>(null);
 
   // Search & category filters
+  const [activeLinksSearch, setActiveLinksSearch] = useState("");
   const [linksSearch, setLinksSearch] = useState("");
   const [linksFilter, setLinksFilter] = useState<"all" | "active" | "in_progress" | "frozen" | "paused" | "exhausted" | "revoked">("all");
   const [historySearch, setHistorySearch] = useState("");
@@ -245,6 +250,7 @@ export default function GeminiPage() {
   const [tasksFilter, setTasksFilter] = useState<"all" | "active" | "success" | "failed" | "cancelled">("all");
   const [partnerKeysSearch, setPartnerKeysSearch] = useState("");
   const [partnerKeysFilter, setPartnerKeysFilter] = useState<"all" | "active" | "in_progress" | "exhausted" | "disabled" | "transformed">("all");
+  const [keyHashLookup, setKeyHashLookup] = useState<Record<string, string>>({});
 
   // Checking List / Batch Key Checker state
   const [batchCheckInput, setBatchCheckInput] = useState("");
@@ -292,11 +298,54 @@ export default function GeminiPage() {
       setCfgMaintenance(data.config.maintenance);
       setCfgAccepting(data.config.accepting);
     }
-    if (data?.partnerKeys?.length && !selectedPartnerKeyId) {
-      const firstActive = data.partnerKeys.find((k) => k.status === "active" && k.remainingUses > 0) || data.partnerKeys[0];
-      if (firstActive) setSelectedPartnerKeyId(String(firstActive.id));
+    if (data?.partnerKeys) {
+      const currentExists = selectedPartnerKeyId && data.partnerKeys.some((k) => String(k.id) === selectedPartnerKeyId);
+      if (!currentExists) {
+        const firstActive = data.partnerKeys.find((k) => k.status === "active" && k.remainingUses > 0) || data.partnerKeys[0];
+        setSelectedPartnerKeyId(firstActive ? String(firstActive.id) : "");
+      }
+      const taskKeyExists = taskKeyId && data.partnerKeys.some((k) => String(k.id) === taskKeyId);
+      if (!taskKeyExists) {
+        const firstActiveTaskKey = data.partnerKeys.find((k) => k.status === "active" && k.remainingUses > 0) || data.partnerKeys[0];
+        setTaskKeyId(firstActiveTaskKey ? String(firstActiveTaskKey.id) : "");
+      }
     }
-  }, [data?.config?.apiBaseUrl, data?.config?.storeDomain, data?.config?.maintenance, data?.config?.accepting]);
+  }, [data?.config?.apiBaseUrl, data?.config?.storeDomain, data?.config?.maintenance, data?.config?.accepting, data?.partnerKeys]);
+
+  // Lookup exact keyHash on server when admin pastes a full G3M-... or YH-... key into any search bar
+  useEffect(() => {
+    const queries = [activeLinksSearch, linksSearch, historySearch, partnerKeysSearch, tasksSearch]
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 10 && /(?:g3m|yh)-/i.test(s));
+    const missing = queries.filter((q) => keyHashLookup[q] === undefined);
+    if (!missing.length) return;
+    let cancelled = false;
+    Promise.all(
+      missing.map(async (q) => {
+        try {
+          const res = await fetch("/api/admin/gemini/lookup-hash", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query: q }),
+          });
+          const json = await res.json();
+          return [q, json?.keyHash || ""] as const;
+        } catch {
+          return [q, ""] as const;
+        }
+      }),
+    ).then((pairs) => {
+      if (cancelled) return;
+      setKeyHashLookup((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of pairs) next[k] = v;
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLinksSearch, linksSearch, historySearch, partnerKeysSearch, tasksSearch]);
 
   const isDirectHostOrigin = (host: string) =>
     host.includes("localhost") ||
@@ -785,17 +834,81 @@ export default function GeminiPage() {
     }
   };
 
-  const partnerKeys = data?.partnerKeys || [];
-  const filteredPartnerKeys = partnerKeys.filter((pk) => {
-    const q = partnerKeysSearch.trim().toLowerCase();
+  const parseSearchTokens = (raw: string) => {
+    const trimmed = raw.trim();
+    const q = trimmed.toLowerCase();
+    const strippedSlug = q.replace(/^https?:\/\/[^/]+\//i, "").replace(/^\//, "");
+    const extractedKey = strippedSlug.replace(/^service-activation-gemini-com-/i, "");
+    const tail4 = /^(?:g3m|yh)-/i.test(extractedKey) && extractedKey.length > 8 ? extractedKey.slice(-4) : "";
+    const resolvedHash = trimmed ? keyHashLookup[trimmed] || "" : "";
+    return { q, strippedSlug, extractedKey, tail4, resolvedHash };
+  };
+
+  const matchesPartnerKeyQuery = (pk: PartnerKey, rawQuery: string) => {
+    const { q, extractedKey, tail4, resolvedHash } = parseSearchTokens(rawQuery);
+    if (!q) return true;
+    if (resolvedHash && pk.keyHash && pk.keyHash === resolvedHash) return true;
     const revealedVal = (revealedKeys[pk.id] || "").toLowerCase();
-    const matchesSearch =
-      !q ||
+    return (
       pk.keyMask.toLowerCase().includes(q) ||
+      pk.keyMask.toLowerCase().includes(extractedKey) ||
+      (!!tail4 && pk.keyMask.toLowerCase().endsWith(tail4)) ||
       (pk.label || "").toLowerCase().includes(q) ||
+      (pk.notes || "").toLowerCase().includes(q) ||
       revealedVal.includes(q) ||
-      (pk.latestTask?.email || "").toLowerCase().includes(q);
-    if (!matchesSearch) return false;
+      revealedVal.includes(extractedKey) ||
+      (pk.latestTask?.email || "").toLowerCase().includes(q) ||
+      (pk.latestTask?.publicId || "").toLowerCase().includes(q)
+    );
+  };
+
+  const matchesClientLinkQuery = (l: ClientLink, rawQuery: string) => {
+    const { q, strippedSlug, extractedKey, tail4, resolvedHash } = parseSearchTokens(rawQuery);
+    if (!q) return true;
+    const portalUrl = buildPublicPortalUrl(l.fullSlug).toLowerCase();
+    if (resolvedHash && (l.keyHash === resolvedHash || l.partnerKey?.keyHash === resolvedHash)) return true;
+    const pkRevealed = l.partnerKeyId && revealedKeys[l.partnerKeyId] ? revealedKeys[l.partnerKeyId].toLowerCase() : "";
+    return (
+      l.accessKey.toLowerCase().includes(q) ||
+      l.accessKey.toLowerCase().includes(extractedKey) ||
+      l.fullSlug.toLowerCase().includes(q) ||
+      l.fullSlug.toLowerCase().includes(strippedSlug) ||
+      portalUrl.includes(q) ||
+      (l.clientName || "").toLowerCase().includes(q) ||
+      (l.notes || "").toLowerCase().includes(q) ||
+      (l.partnerKey?.label || "").toLowerCase().includes(q) ||
+      (l.partnerKey?.keyMask || "").toLowerCase().includes(q) ||
+      (!!tail4 && (l.partnerKey?.keyMask || "").toLowerCase().endsWith(tail4)) ||
+      (!!pkRevealed && (pkRevealed.includes(q) || pkRevealed.includes(extractedKey))) ||
+      (l.latestTask?.email || "").toLowerCase().includes(q) ||
+      (l.latestTask?.publicId || "").toLowerCase().includes(q)
+    );
+  };
+
+  const activeProviderLabel = (() => {
+    const url = data?.config?.apiBaseUrl || cfgApiBase;
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  })();
+
+  const partnerKeys = data?.partnerKeys || [];
+  const allClientLinks = data?.clientLinks || [];
+  const activeTraceBaseLinks = allClientLinks.filter((l) => {
+    const ltSt = String(l.latestTask?.status || "").toLowerCase();
+    const isTaskInProgress = ltSt === "pending" || ltSt === "running" || ltSt === "queued" || ltSt === "unknown";
+    const isAvailable = l.status === "active" && !l.isFrozen && l.usedUses < l.maxUses;
+    return isAvailable || isTaskInProgress;
+  });
+  const activeTraceLinks = activeTraceBaseLinks.filter((l) => matchesClientLinkQuery(l, activeLinksSearch));
+
+  const filteredPartnerKeys = partnerKeys.filter((pk) => {
+    if (!matchesPartnerKeyQuery(pk, partnerKeysSearch)) {
+      const childLinks = allClientLinks.filter((l) => l.partnerKeyId === pk.id);
+      if (!childLinks.some((l) => matchesClientLinkQuery(l, partnerKeysSearch))) return false;
+    }
     const ltSt = String(pk.latestTask?.status || "").toLowerCase();
     const isTaskActive = ltSt === "pending" || ltSt === "running" || ltSt === "queued";
     if (partnerKeysFilter === "active") return pk.status === "active" && pk.remainingUses > 0;
@@ -805,15 +918,8 @@ export default function GeminiPage() {
     if (partnerKeysFilter === "transformed") return pk.status === "merged" || pk.status === "replaced" || pk.status === "split";
     return true;
   });
-  const clientLinks = (data?.clientLinks || []).filter((l) => {
-    const q = linksSearch.toLowerCase();
-    const matchesSearch =
-      !q ||
-      l.accessKey.toLowerCase().includes(q) ||
-      (l.clientName || "").toLowerCase().includes(q) ||
-      l.fullSlug.toLowerCase().includes(q) ||
-      (l.latestTask?.email || "").toLowerCase().includes(q);
-    if (!matchesSearch) return false;
+  const clientLinks = allClientLinks.filter((l) => {
+    if (!matchesClientLinkQuery(l, linksSearch)) return false;
     const ltSt = String(l.latestTask?.status || "").toLowerCase();
     const isTaskActive = ltSt === "pending" || ltSt === "running" || ltSt === "queued";
     if (linksFilter === "active") return l.status === "active" && !l.isFrozen && l.usedUses < l.maxUses;
@@ -825,9 +931,22 @@ export default function GeminiPage() {
     return true;
   });
   const tasks = (data?.tasks || []).filter((t) => {
-    const q = tasksSearch.toLowerCase();
+    const { q, extractedKey, resolvedHash } = parseSearchTokens(tasksSearch);
+    const linkedLink = t.clientLinkId ? allClientLinks.find((l) => l.id === t.clientLinkId) : undefined;
+    const linkedPk = t.partnerKeyId ? partnerKeys.find((pk) => pk.id === t.partnerKeyId) : undefined;
     const matchesSearch =
-      !q || t.email.toLowerCase().includes(q) || t.publicId.toLowerCase().includes(q) || t.status.toLowerCase().includes(q);
+      !q ||
+      t.email.toLowerCase().includes(q) ||
+      t.publicId.toLowerCase().includes(q) ||
+      (t.upstreamTaskId ? String(t.upstreamTaskId).includes(q) : false) ||
+      t.status.toLowerCase().includes(q) ||
+      t.keyMask.toLowerCase().includes(q) ||
+      t.keyMask.toLowerCase().includes(extractedKey) ||
+      (t.statusText || "").toLowerCase().includes(q) ||
+      (t.errorCode || "").toLowerCase().includes(q) ||
+      (!!linkedLink && matchesClientLinkQuery(linkedLink, tasksSearch)) ||
+      (!!linkedPk && matchesPartnerKeyQuery(linkedPk, tasksSearch)) ||
+      (!!resolvedHash && linkedPk?.keyHash === resolvedHash);
     if (!matchesSearch) return false;
     const st = String(t.status || "").toLowerCase();
     if (tasksFilter === "active") return st === "pending" || st === "running" || st === "queued" || st === "unknown";
@@ -1107,6 +1226,11 @@ export default function GeminiPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-1.5 text-xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-white/60">Provider:</span>
+            <b className="text-emerald-300 font-mono">{activeProviderLabel}</b>
+          </div>
           <div className="px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-3 text-xs">
             <span className="flex items-center gap-1.5 text-white/70">
               <Clock className="w-3.5 h-3.5 text-amber-400" />
@@ -1362,11 +1486,14 @@ export default function GeminiPage() {
       {/* Main Feature Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="bg-white/[0.04] border border-white/10 p-1.5 rounded-2xl grid grid-cols-2 sm:flex sm:flex-wrap h-auto gap-1.5 w-full">
+          <TabsTrigger value="active_links" className="rounded-xl data-[state=active]:bg-emerald-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
+            <Activity className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Active Links ({activeTraceBaseLinks.length})
+          </TabsTrigger>
           <TabsTrigger value="history" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
             <HistoryIcon className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Key History ({partnerKeys.length})
           </TabsTrigger>
           <TabsTrigger value="links" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
-            <Link2 className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Client Links ({data?.clientLinks?.length ?? 0})
+            <Link2 className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Client Links ({allClientLinks.length})
           </TabsTrigger>
           <TabsTrigger value="keys" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
             <Key className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Partner Keys ({partnerKeys.length})
@@ -1374,10 +1501,152 @@ export default function GeminiPage() {
           <TabsTrigger value="tasks" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
             <Activity className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Tasks ({data?.tasks?.length ?? 0})
           </TabsTrigger>
-          <TabsTrigger value="settings" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 col-span-2 sm:col-span-1 justify-center sm:justify-start">
+          <TabsTrigger value="settings" className="rounded-xl data-[state=active]:bg-purple-600 data-[state=active]:text-white text-xs font-bold py-2 justify-center sm:justify-start">
             <Settings className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Settings
           </TabsTrigger>
         </TabsList>
+
+        {/* TAB: ACTIVE LINKS TRACE VIEW (MOBILE-FIRST, ZERO ACTION BUTTONS) */}
+        <TabsContent value="active_links" className="space-y-4">
+          <Card className="glass-card border-emerald-500/20 bg-gradient-to-br from-emerald-950/20 via-white/[0.02] to-black/40">
+            <CardHeader className="p-4 sm:p-6 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <CardTitle className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                      Active Links Trace
+                    </CardTitle>
+                    <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[11px] font-mono">
+                      {activeProviderLabel}
+                    </Badge>
+                    <Badge className="bg-white/10 text-white/80 border-white/15 text-[11px] font-mono">
+                      {activeTraceLinks.length} Active
+                    </Badge>
+                  </div>
+                  <CardDescription className="text-xs text-white/55 mt-1">
+                    Clean read-only view for mobile tracing — only live links from the currently saved provider URL.
+                  </CardDescription>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40 pointer-events-none" />
+                  <Input
+                    value={activeLinksSearch}
+                    onChange={(e) => setActiveLinksSearch(e.target.value)}
+                    placeholder="Find label, key, link URL, email..."
+                    className="pl-9 pr-8 bg-black/40 border-white/15 text-white text-xs h-9"
+                  />
+                  {activeLinksSearch && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setActiveLinksSearch("")}
+                      className="absolute right-2.5 top-2.5 text-white/40 hover:text-white"
+                    >
+                      <XCircle className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-3 sm:p-6 pt-0">
+              {isLoading ? (
+                <div className="py-10 text-center text-white/40 text-sm">Loading active links...</div>
+              ) : activeTraceLinks.length === 0 ? (
+                <div className="py-10 text-center text-white/40 text-sm">
+                  {activeLinksSearch.trim()
+                    ? `No active links match "${activeLinksSearch.trim()}".`
+                    : `No active links found for ${activeProviderLabel}.`}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {activeTraceLinks.map((link) => {
+                    const linkUrl = buildPublicPortalUrl(link.fullSlug);
+                    const remaining = Math.max(0, link.maxUses - link.usedUses);
+                    const ltSt = String(link.latestTask?.status || "").toLowerCase();
+                    const isOrderLive = ltSt === "pending" || ltSt === "running" || ltSt === "queued" || ltSt === "unknown";
+                    return (
+                      <div
+                        key={link.id}
+                        className={`p-3.5 sm:p-4 rounded-2xl border space-y-2.5 min-w-0 ${
+                          isOrderLive
+                            ? "bg-sky-950/25 border-sky-400/35"
+                            : "bg-black/45 border-emerald-500/25"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {statusBadge(link.status)}
+                              <span className="font-extrabold text-sm text-white break-words">
+                                {link.clientName || "Unnamed Client"}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            {remaining}/{link.maxUses} left
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {renderLinkStatusChips(link)}
+                        </div>
+
+                        {link.latestTask && (
+                          <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-1 text-xs">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-mono text-white/90 break-all">{link.latestTask.email}</span>
+                              {formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes) && (
+                                <span className="text-amber-300 font-mono text-[11px]">
+                                  {formatEtaText(link.latestTask.etaMinMinutes, link.latestTask.etaMaxMinutes)}
+                                </span>
+                              )}
+                            </div>
+                            {(link.latestTask.queuePosition || link.latestTask.statusText) && (
+                              <div className="flex items-center gap-2 flex-wrap text-[11px] text-white/55 font-mono">
+                                {link.latestTask.queuePosition ? (
+                                  <span className="text-sky-300">
+                                    Queue #{link.latestTask.queuePosition}{link.latestTask.queueTotal ? `/${link.latestTask.queueTotal}` : ""}
+                                  </span>
+                                ) : null}
+                                {link.latestTask.statusText && (
+                                  <span className="break-words">{link.latestTask.statusText}</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 pt-0.5">
+                          <div className="p-2 rounded-xl bg-black/50 border border-white/10">
+                            <div className="text-[10px] uppercase tracking-wider text-white/40 mb-0.5">Client Key</div>
+                            <code className="block font-mono text-xs text-purple-200 break-all select-all">
+                              {link.accessKey}
+                            </code>
+                          </div>
+                          <div className="p-2 rounded-xl bg-black/50 border border-white/10">
+                            <div className="text-[10px] uppercase tracking-wider text-white/40 mb-0.5">Active Link</div>
+                            <code className="block font-mono text-[11px] text-sky-300 break-all select-all">
+                              {linkUrl}
+                            </code>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-white/10 text-[11px] text-white/50 font-mono">
+                          <span className="truncate">
+                            Partner: {link.partnerKey ? `${link.partnerKey.label ? `#${link.partnerKey.label} · ` : ""}${link.partnerKey.keyMask}` : "—"}
+                          </span>
+                          <span className="shrink-0">{formatTimestamp(link.createdAt)}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
 
         {/* TAB 0: KEY & GENERATED LINK HISTORY (MOBILE-OPTIMIZED) */}
         <TabsContent value="history" className="space-y-4">
@@ -1394,13 +1663,23 @@ export default function GeminiPage() {
                   </CardDescription>
                 </div>
                 <div className="relative w-full sm:w-64">
-                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40 pointer-events-none" />
                   <Input
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder="Search partner, client, email..."
-                    className="pl-9 bg-black/30 border-white/10 text-white text-xs"
+                    placeholder="Search key, link URL, label, email..."
+                    className="pl-9 pr-8 bg-black/30 border-white/10 text-white text-xs"
                   />
+                  {historySearch && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setHistorySearch("")}
+                      className="absolute right-2.5 top-2.5 text-white/40 hover:text-white"
+                    >
+                      <XCircle className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1432,7 +1711,6 @@ export default function GeminiPage() {
               {isLoading ? (
                 <div className="py-10 text-center text-white/40 text-sm">Loading history...</div>
               ) : (() => {
-                const q = historySearch.trim().toLowerCase();
                 const allLinks = data?.clientLinks || [];
                 const matchesLinkFilter = (l: ClientLink) => {
                   const ltSt = String(l.latestTask?.status || "").toLowerCase();
@@ -1443,34 +1721,25 @@ export default function GeminiPage() {
                   if (historyFilter === "exhausted") return l.status === "exhausted" || l.usedUses >= l.maxUses;
                   return true;
                 };
+                const hasQuery = historySearch.trim().length > 0;
                 const filteredGroups = partnerKeys
                   .map((pk) => {
                     const childLinks = allLinks.filter((l) => l.partnerKeyId === pk.id);
-                    const revealedVal = (revealedKeys[pk.id] || "").toLowerCase();
                     const pkTaskSt = String(pk.latestTask?.status || "").toLowerCase();
                     const pkTaskActive = pkTaskSt === "pending" || pkTaskSt === "running" || pkTaskSt === "queued";
-                    const matchesPkSearch =
-                      !q ||
-                      pk.keyMask.toLowerCase().includes(q) ||
-                      (pk.label || "").toLowerCase().includes(q) ||
-                      revealedVal.includes(q) ||
-                      (pk.latestTask?.email || "").toLowerCase().includes(q);
+                    const matchesPkSearch = matchesPartnerKeyQuery(pk, historySearch);
                     const matchesPkFilter =
                       historyFilter === "all" ||
                       (historyFilter === "active" && pk.status === "active" && pk.remainingUses > 0) ||
                       (historyFilter === "in_progress" && pkTaskActive) ||
                       (historyFilter === "exhausted" && (pk.status === "exhausted" || pk.remainingUses <= 0));
                     const matchingLinks = childLinks.filter(
-                      (l) =>
-                        matchesLinkFilter(l) &&
-                        (!q ||
-                          l.accessKey.toLowerCase().includes(q) ||
-                          (l.clientName || "").toLowerCase().includes(q) ||
-                          l.fullSlug.toLowerCase().includes(q) ||
-                          (l.latestTask?.email || "").toLowerCase().includes(q)),
+                      (l) => matchesLinkFilter(l) && matchesClientLinkQuery(l, historySearch),
                     );
-                    if (historyFilter === "all" && matchesPkSearch) return { pk, childLinks };
                     if (matchingLinks.length > 0) return { pk, childLinks: matchingLinks };
+                    if (historyFilter === "all" && matchesPkSearch) {
+                      return { pk, childLinks: hasQuery ? childLinks : childLinks };
+                    }
                     if (matchesPkSearch && matchesPkFilter) {
                       return { pk, childLinks: childLinks.filter(matchesLinkFilter) };
                     }
@@ -1660,13 +1929,23 @@ export default function GeminiPage() {
                   </CardDescription>
                 </div>
                 <div className="relative w-full sm:w-64">
-                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40" />
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-white/40 pointer-events-none" />
                   <Input
                     value={linksSearch}
                     onChange={(e) => setLinksSearch(e.target.value)}
-                    placeholder="Search client, YH key, email..."
-                    className="pl-9 bg-black/30 border-white/10 text-white text-xs"
+                    placeholder="Search client, YH key, link URL..."
+                    className="pl-9 pr-8 bg-black/30 border-white/10 text-white text-xs"
                   />
+                  {linksSearch && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setLinksSearch("")}
+                      className="absolute right-2.5 top-2.5 text-white/40 hover:text-white"
+                    >
+                      <XCircle className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1817,13 +2096,15 @@ export default function GeminiPage() {
                       disabled: results.filter((r) => r.category === "disabled").length,
                       invalid: results.filter((r) => r.category === "invalid").length,
                     };
-                    const q = batchCheckSearch.trim().toLowerCase();
+                    const { q, extractedKey } = parseSearchTokens(batchCheckSearch);
                     const filteredResults = results.filter((r) => {
                       if (batchCheckFilter !== "all" && r.category !== batchCheckFilter) return false;
                       if (!q) return true;
                       return (
                         (r.key || "").toLowerCase().includes(q) ||
+                        (r.key || "").toLowerCase().includes(extractedKey) ||
                         (r.keyMask || r.key_mask || "").toLowerCase().includes(q) ||
+                        (r.keyMask || r.key_mask || "").toLowerCase().includes(extractedKey) ||
                         (r.label || "").toLowerCase().includes(q) ||
                         (r.latest_task?.email || "").toLowerCase().includes(q) ||
                         (r.category || "").toLowerCase().includes(q)
@@ -1883,13 +2164,23 @@ export default function GeminiPage() {
                           </div>
                           <div className="flex items-center gap-2">
                             <div className="relative flex-1 sm:w-52">
-                              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40" />
+                              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40 pointer-events-none" />
                               <Input
                                 value={batchCheckSearch}
                                 onChange={(e) => setBatchCheckSearch(e.target.value)}
                                 placeholder="Filter checking list..."
-                                className="h-8 pl-8 bg-black/30 border-white/10 text-white text-xs"
+                                className="h-8 pl-8 pr-7 bg-black/30 border-white/10 text-white text-xs"
                               />
+                              {batchCheckSearch && (
+                                <button
+                                  type="button"
+                                  aria-label="Clear search"
+                                  onClick={() => setBatchCheckSearch("")}
+                                  className="absolute right-2 top-2 text-white/40 hover:text-white"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                             {copyableKeys.length > 0 && (
                               <Button
@@ -2066,14 +2357,24 @@ export default function GeminiPage() {
                       </Button>
                     ))}
                   </div>
-                  <div className="relative w-full sm:w-52">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40" />
+                  <div className="relative w-full sm:w-56">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40 pointer-events-none" />
                     <Input
                       value={partnerKeysSearch}
                       onChange={(e) => setPartnerKeysSearch(e.target.value)}
-                      placeholder="Filter saved keys..."
-                      className="h-8 pl-8 bg-black/30 border-white/10 text-white text-xs"
+                      placeholder="Find G3M / YH key, label..."
+                      className="h-8 pl-8 pr-7 bg-black/30 border-white/10 text-white text-xs"
                     />
+                    {partnerKeysSearch && (
+                      <button
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => setPartnerKeysSearch("")}
+                        className="absolute right-2 top-2 text-white/40 hover:text-white"
+                      >
+                        <XCircle className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2296,17 +2597,30 @@ export default function GeminiPage() {
                       Tracks all tasks submitted via client links or admin console.
                     </CardDescription>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      value={tasksSearch}
-                      onChange={(e) => setTasksSearch(e.target.value)}
-                      placeholder="Filter email / status..."
-                      className="w-48 bg-black/30 border-white/10 text-white text-xs"
-                    />
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:w-56">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/40 pointer-events-none" />
+                      <Input
+                        value={tasksSearch}
+                        onChange={(e) => setTasksSearch(e.target.value)}
+                        placeholder="Search email, key, ID, status..."
+                        className="h-8 pl-8 pr-7 bg-black/30 border-white/10 text-white text-xs"
+                      />
+                      {tasksSearch && (
+                        <button
+                          type="button"
+                          aria-label="Clear search"
+                          onClick={() => setTasksSearch("")}
+                          className="absolute right-2 top-2 text-white/40 hover:text-white"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-white/15 text-white text-xs"
+                      className="border-white/15 text-white text-xs shrink-0"
                       onClick={() => syncTasksMutation.mutate()}
                       disabled={syncTasksMutation.isPending}
                     >

@@ -892,6 +892,7 @@ export const geminiPartnerKeys = pgTable("gemini_partner_keys", {
   usedUses: integer("used_uses").notNull().default(0),
   remainingUses: integer("remaining_uses").notNull().default(0),
   status: text("status").notNull().default("active"), // active, exhausted, disabled, replaced, merged, split, invalid
+  providerUrl: text("provider_url"),
   notes: text("notes"),
   lastCheckedAt: timestamp("last_checked_at"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -914,6 +915,7 @@ export const geminiClientLinks = pgTable("gemini_client_links", {
   idleLimitSeconds: integer("idle_limit_seconds"), // e.g. 86400 (24h) for links created with countdown timer
   idleElapsedSeconds: integer("idle_elapsed_seconds").notNull().default(0),
   idleClockStartedAt: timestamp("idle_clock_started_at"),
+  providerUrl: text("provider_url"),
   notes: text("notes"),
   lastAccessedAt: timestamp("last_accessed_at"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -943,6 +945,7 @@ export const geminiTasks = pgTable("gemini_tasks", {
   queueTotal: integer("queue_total"),
   etaMinMinutes: integer("eta_min_minutes"),
   etaMaxMinutes: integer("eta_max_minutes"),
+  providerUrl: text("provider_url"),
   lastSyncedAt: timestamp("last_synced_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -966,6 +969,7 @@ export const geminiCdkOperations = pgTable("gemini_cdk_operations", {
   clientMergeId: text("client_merge_id"),
   totalRemaining: integer("total_remaining").notNull().default(0),
   performedBy: text("performed_by").notNull().default("admin"), // admin | portal
+  providerUrl: text("provider_url"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
