@@ -303,8 +303,8 @@
   }
   .yh-video-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
     margin-top: 14px;
   }
   .yh-video-card {
@@ -811,6 +811,7 @@
                   <span class="yh-step-num">3</span>
                   Generate &amp; Copy Two 8-Digit Backup Codes
                 </h3>
+                <button type="button" class="yh-video-jump" onclick="openVideoModal('backup')">&#9654; Watch Video Guide</button>
               </div>
               <p>Go directly to Google’s <strong>Backup codes</strong> page using the link below and copy <strong>two (2) unused 8-digit backup codes</strong> to enter in the Gemini Activation Portal:</p>
               <div class="yh-url-box">https://myaccount.google.com/two-step-verification/backup-codes</div>
@@ -909,6 +910,23 @@
               </div>
 
               <div class="yh-video-card">
+                <div class="yh-video-thumb-wrap" onclick="openVideoModal('backup')">
+                  <img src="/gemini-activation-full-guide/backup-codes-video-poster.jpg" alt="Generate 8-Digit Google Backup Codes video preview" />
+                  <div class="yh-play-overlay">
+                    <span class="yh-play-pill">&#9654; Play 1080p60 HD</span>
+                  </div>
+                </div>
+                <div class="yh-video-body">
+                  <div>
+                    <span class="yh-video-tag">Video Guide &middot; Step 3</span>
+                    <h3 class="yh-video-title">Generate 8-Digit Backup Codes</h3>
+                    <p class="yh-video-desc">How to open Backup Codes, verify your password, generate 10 codes, and copy 2 unused 8-digit codes.</p>
+                  </div>
+                  <button type="button" class="yh-video-jump" style="width: 100%;" onclick="openVideoModal('backup')">&#9654; Watch in HD Popup</button>
+                </div>
+              </div>
+
+              <div class="yh-video-card">
                 <div class="yh-video-thumb-wrap" onclick="openVideoModal('family')">
                   <img src="/gemini-portal/guide/step4.jpg" alt="Check & Leave Google Family Group video preview" />
                   <div class="yh-play-overlay">
@@ -999,6 +1017,7 @@
     <div class="yh-vmodal-tabs">
       <button type="button" class="yh-vtab" data-vid="payments" onclick="openVideoModal('payments')">1. Close Payments</button>
       <button type="button" class="yh-vtab" data-vid="2fa" onclick="openVideoModal('2fa')">2. Enable 2FA</button>
+      <button type="button" class="yh-vtab" data-vid="backup" onclick="openVideoModal('backup')">3. Backup Codes</button>
       <button type="button" class="yh-vtab" data-vid="family" onclick="openVideoModal('family')">4. Leave Family</button>
     </div>
 
@@ -1047,12 +1066,27 @@
       vtt: '/gemini-portal/guide/step2.en.vtt',
       poster: '/gemini-portal/guide/step2.jpg',
       googleUrl: 'https://myaccount.google.com/signinoptions/twosv',
-      next: 'family',
+      next: 'backup',
       cues: [
         { s: 0.15, e: 3.35, text: 'Press "Turn on".' },
         { s: 3.35, e: 6.89, text: 'Scroll down and press "Turn on 2-Step Verification".' },
         { s: 6.89, e: 11.57, text: 'Press "Skip" — no phone number is needed.' },
         { s: 11.57, e: 17.0, text: '2-Step Verification is ON now. Next, open Backup Codes (Step 3).' }
+      ]
+    },
+    backup: {
+      badge: 'Step 3 · 1080p60 HD',
+      title: 'Generate & Copy 8-Digit Backup Codes',
+      src: '/gemini-activation-full-guide/backup-codes-guide.mp4',
+      vtt: '',
+      poster: '/gemini-activation-full-guide/backup-codes-video-poster.jpg',
+      googleUrl: 'https://myaccount.google.com/two-step-verification/backup-codes',
+      next: 'family',
+      cues: [
+        { s: 0, e: 11, text: 'Open myaccount.google.com/two-step-verification/backup-codes or select Backup codes in 2-Step Verification.' },
+        { s: 11, e: 22, text: 'Verify your Google password if prompted, then press Next.' },
+        { s: 22, e: 30, text: 'Click "Get backup codes" to generate your list of 10 single-use 8-digit codes.' },
+        { s: 30, e: 36, text: 'Copy any 2 unused 8-digit codes to paste into the Gemini Activation Portal.' }
       ]
     },
     family: {
@@ -1107,18 +1141,21 @@
 
     var player = document.getElementById('vModalPlayer');
     player.pause();
+    player.muted = true;
     player.poster = g.poster;
     player.src = g.src;
 
     // Replace existing caption track
     while (player.firstChild) player.removeChild(player.firstChild);
-    var tr = document.createElement('track');
-    tr.kind = 'captions';
-    tr.src = g.vtt;
-    tr.srclang = 'en';
-    tr.label = 'English';
-    tr.default = true;
-    player.appendChild(tr);
+    if (g.vtt) {
+      var tr = document.createElement('track');
+      tr.kind = 'captions';
+      tr.src = g.vtt;
+      tr.srclang = 'en';
+      tr.label = 'English';
+      tr.default = true;
+      player.appendChild(tr);
+    }
 
     document.getElementById('videoModal').classList.add('open');
     document.body.style.overflow = 'hidden';
