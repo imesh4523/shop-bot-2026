@@ -1365,6 +1365,28 @@ export async function registerRoutes(
     express.static(resolveTermsDir(), { index: false, maxAge: "1d", etag: true }),
   );
 
+  // Public self-hosted Gemini Activation Full Guide page (/gemini-activation-full-guide)
+  const resolveGeminiGuideDir = () => {
+    const candidates = [
+      path.resolve(process.cwd(), "public", "gemini-activation-full-guide"),
+      path.resolve(process.cwd(), "dist", "public", "gemini-activation-full-guide"),
+    ];
+    return candidates.find((p) => fs.existsSync(path.join(p, "index.html"))) || candidates[0];
+  };
+  app.get(["/gemini-activation-full-guide", "/gemini-activation-full-guide/"], (_req: Request, res: Response) => {
+    const indexPath = path.join(resolveGeminiGuideDir(), "index.html");
+    if (!fs.existsSync(indexPath)) {
+      return res.status(404).send("Gemini Activation Guide page not found.");
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    return res.sendFile(indexPath);
+  });
+  app.use(
+    "/gemini-activation-full-guide",
+    express.static(resolveGeminiGuideDir(), { index: false, maxAge: "1d", etag: true }),
+  );
+
   // --- Maintenance Mode System Endpoints ---
   app.get("/api/system/maintenance-status", async (req: Request, res: Response) => {
     try {
@@ -6429,7 +6451,7 @@ app.patch("/api/admin/products/:id/slug", isAuth, async (req, res) => {
     if (cleanSlug) {
       const reservedSlugs = [
         "shop", "login", "docs", "api-docs", "terms", "terms-of-service", 
-        "terms-and-conditions", "terms-conditions-definition", "imeshadmindashbord", "api", "health", 
+        "terms-and-conditions", "terms-conditions-definition", "gemini-activation-full-guide", "imeshadmindashbord", "api", "health", 
         "admin", "cart", "orders", "profile", "wallet"
       ];
       if (reservedSlugs.includes(cleanSlug)) {
@@ -23104,6 +23126,7 @@ Allow: /shop
 Allow: /api-docs
 Allow: /terms
 Allow: /terms-conditions-definition/
+Allow: /gemini-activation-full-guide
 Allow: /sitemap.xml
 Disallow: /admin
 Disallow: /api/admin
@@ -23163,7 +23186,8 @@ Sitemap: ${domain}/sitemap.xml
         { loc: `${domain}/shop`, priority: "0.95", changefreq: "daily" },
         { loc: `${domain}/api-docs`, priority: "0.8", changefreq: "weekly" },
         { loc: `${domain}/terms`, priority: "0.5", changefreq: "monthly" },
-        { loc: `${domain}/terms-conditions-definition/`, priority: "0.6", changefreq: "monthly" }
+        { loc: `${domain}/terms-conditions-definition/`, priority: "0.6", changefreq: "monthly" },
+        { loc: `${domain}/gemini-activation-full-guide`, priority: "0.7", changefreq: "weekly" }
       ];
 
       const categorySlugs = [
