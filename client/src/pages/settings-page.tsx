@@ -9,10 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
-import { Bot, Save, Loader2, Sparkles, Lock, Megaphone, Package, CreditCard, ArrowRight, Globe, Mail, Key, Server, ExternalLink, ShieldCheck, Snowflake } from "lucide-react";
+import { Bot, Save, Loader2, Sparkles, Lock, Megaphone, Package, CreditCard, ArrowRight, Globe, Mail, Key, Server, ExternalLink, ShieldCheck, Snowflake, LayoutDashboard } from "lucide-react";
+import { useAdminTheme } from "@/components/admin-theme-context";
 
 export default function SettingsPage() {
   const { toast } = useToast();
+  const { adminTheme, setAdminTheme, isSavingTheme } = useAdminTheme();
   const [token, setToken] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
   const [extraInstructionsText, setExtraInstructionsText] = useState("");
@@ -1247,6 +1249,85 @@ export default function SettingsPage() {
       </div>
 
       <div className="max-w-2xl space-y-6">
+        {/* Admin Dashboard Theme Switcher Card */}
+        <Card className="glass-card border-0 bg-gradient-to-br from-zinc-900/90 via-background/90 to-zinc-950/90 border-2 border-emerald-500/35 shadow-2xl">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <CardTitle className="text-2xl font-bold flex items-center gap-2 text-white">
+                <LayoutDashboard className="w-6 h-6 text-emerald-400" />
+                Admin Dashboard Theme
+              </CardTitle>
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {isSavingTheme
+                  ? "Saving..."
+                  : adminTheme === "super_professional"
+                    ? "Active: Super Professional"
+                    : "Active: Classic Cyber Purple"}
+              </span>
+            </div>
+            <CardDescription className="text-white/70">
+              Switch live between the Original Purple Admin Dashboard and the MIT Bundui Shadcn UI Kit ("Super Professional") layout.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div
+                onClick={() => {
+                  if (!isSavingTheme) setAdminTheme("super_professional");
+                }}
+                className={`p-5 rounded-2xl cursor-pointer transition-all duration-300 border-2 relative overflow-hidden ${
+                  adminTheme === "super_professional"
+                    ? "bg-zinc-900 border-emerald-400 shadow-lg scale-[1.02]"
+                    : "bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-2xl">💼</span>
+                  {adminTheme === "super_professional" && (
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400 text-zinc-950 px-2.5 py-0.5 rounded-full">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-base font-extrabold text-white">Super Professional</h4>
+                <p className="text-xs text-white/60 mt-1 leading-relaxed">
+                  Bundui Shadcn UI Kit (MIT): collapsible sidebar, crisp monochrome cards, timeframe analytics chart &amp; searchable orders table with Dark/Light switch.
+                </p>
+                <div className="mt-4 flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                  <span>✨ Clean Executive Interface</span>
+                </div>
+              </div>
+
+              <div
+                onClick={() => {
+                  if (!isSavingTheme) setAdminTheme("classic");
+                }}
+                className={`p-5 rounded-2xl cursor-pointer transition-all duration-300 border-2 relative overflow-hidden ${
+                  adminTheme === "classic"
+                    ? "bg-purple-950/80 border-purple-400 shadow-lg scale-[1.02]"
+                    : "bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-2xl">🔮</span>
+                  {adminTheme === "classic" && (
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-purple-400 text-purple-950 px-2.5 py-0.5 rounded-full">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-base font-extrabold text-white">Original Cyber Purple</h4>
+                <p className="text-xs text-white/60 mt-1 leading-relaxed">
+                  Original glassmorphic purple cards, floating ambient glow orbs, and classic YouuHost sidebar layout.
+                </p>
+                <div className="mt-4 flex items-center gap-1.5 text-[11px] font-bold text-purple-300">
+                  <span>⚡ Original Store Admin UI</span>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Telegram Bot UI Theme Selector Card (Pinned at Top) */}
         <Card className="glass-card border-0 bg-gradient-to-br from-indigo-950/60 via-background/85 to-indigo-900/30 border-2 border-indigo-400/40 shadow-2xl">
           <CardHeader>

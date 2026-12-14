@@ -444,20 +444,23 @@ function Router() {
 }
 
 import { ThemeProvider } from "@/components/theme-provider";
+import { AdminThemeProvider } from "@/components/admin-theme-context";
 import { ChristmasSnow } from "@/components/christmas-snow";
 
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light" storageKey="youuhost-theme">
-        <TooltipProvider>
-          <ChristmasSnow />
-          <Toaster />
-          <AdminNotifier />
-          <ErrorBoundary>
-            <Router />
-          </ErrorBoundary>
-        </TooltipProvider>
+        <AdminThemeProvider>
+          <TooltipProvider>
+            <ChristmasSnow />
+            <Toaster />
+            <AdminNotifier />
+            <ErrorBoundary>
+              <Router />
+            </ErrorBoundary>
+          </TooltipProvider>
+        </AdminThemeProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

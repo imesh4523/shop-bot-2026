@@ -164,3 +164,126 @@ img, a {
   user-drag: none;
 }
 
+/* =========================================================================
+   Super Professional Admin Theme (MIT Bundui Shadcn UI Kit Tokens)
+   ========================================================================= */
+body.admin-super-pro-body {
+  --bg-gradient: #09090b !important;
+  background: #09090b !important;
+}
+
+body.admin-super-pro-body.super-pro-light-body {
+  --bg-gradient: #f8fafc !important;
+  background: #f8fafc !important;
+}
+
+.admin-super-pro {
+  --background: 0 0% 7%;
+  --foreground: 0 0% 98%;
+  --card: 0 0% 11%;
+  --card-foreground: 0 0% 98%;
+  --card-border: 0 0% 17%;
+  --popover: 0 0% 11%;
+  --popover-foreground: 0 0% 98%;
+  --popover-border: 0 0% 17%;
+  --primary: 0 0% 96%;
+  --primary-foreground: 0 0% 9%;
+  --secondary: 0 0% 16%;
+  --secondary-foreground: 0 0% 98%;
+  --muted: 0 0% 15%;
+  --muted-foreground: 0 0% 64%;
+  --accent: 0 0% 17%;
+  --accent-foreground: 0 0% 98%;
+  --destructive: 0 72% 55%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 0 0% 17%;
+  --input: 0 0% 19%;
+  --ring: 0 0% 50%;
+  --radius: 0.55rem;
+  --sidebar: 0 0% 9%;
+  --sidebar-foreground: 0 0% 95%;
+  --sidebar-border: 0 0% 16%;
+  --sidebar-accent: 0 0% 15%;
+  --sidebar-accent-foreground: 0 0% 98%;
+  --sidebar-primary: 221 83% 53%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-ring: 0 0% 50%;
+  --chart-1: 160 84% 39%;
+  --chart-2: 217 91% 60%;
+  --chart-3: 43 96% 56%;
+  --chart-4: 262 83% 58%;
+  --chart-5: 346 77% 50%;
+  --bg-gradient: #09090b;
+  font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.admin-super-pro.super-pro-light {
+  --background: 0 0% 99%;
+  --foreground: 240 10% 8%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 8%;
+  --card-border: 240 6% 90%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 10% 8%;
+  --popover-border: 240 6% 90%;
+  --primary: 240 6% 12%;
+  --primary-foreground: 0 0% 98%;
+  --secondary: 240 5% 95%;
+  --secondary-foreground: 240 10% 12%;
+  --muted: 240 5% 95%;
+  --muted-foreground: 240 4% 44%;
+  --accent: 240 5% 94%;
+  --accent-foreground: 240 10% 12%;
+  --border: 240 6% 90%;
+  --input: 240 6% 88%;
+  --ring: 240 5% 65%;
+  --sidebar: 0 0% 98%;
+  --sidebar-foreground: 240 10% 10%;
+  --sidebar-border: 240 6% 90%;
+  --sidebar-accent: 240 5% 93%;
+  --sidebar-accent-foreground: 240 10% 10%;
+  --bg-gradient: #fafafa;
+}
+
+.admin-super-pro .orb {
+  display: none !important;
+}
+
+.admin-super-pro .glass-card {
+  background: hsl(var(--card)) !important;
+  backdrop-filter: none !important;
+  border: 1px solid hsl(var(--border)) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25) !important;
+  border-radius: 0.75rem !important;
+}
+
+.admin-super-pro .glass-card:hover {
+  background: hsl(var(--card)) !important;
+  border-color: hsl(var(--ring) / 0.5) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28) !important;
+}
+
+.admin-super-pro .glass-panel {
+  background: hsl(var(--secondary)) !important;
+  backdrop-filter: none !important;
+  border: 1px solid hsl(var(--border)) !important;
+  box-shadow: none !important;
+}
+
+.admin-super-pro.super-pro-light .text-white {
+  color: hsl(var(--foreground)) !important;
+}
+.admin-super-pro.super-pro-light .text-white\/70,
+.admin-super-pro.super-pro-light .text-white\/60,
+.admin-super-pro.super-pro-light .text-white\/50,
+.admin-super-pro.super-pro-light .text-white\/40 {
+  color: hsl(var(--muted-foreground)) !important;
+}
+.admin-super-pro.super-pro-light .bg-white\/5,
+.admin-super-pro.super-pro-light .bg-black\/30,
+.admin-super-pro.super-pro-light .bg-black\/40 {
+  background-color: hsl(var(--muted)) !important;
+  border-color: hsl(var(--border)) !important;
+}
+
+

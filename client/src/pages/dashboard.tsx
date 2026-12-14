@@ -28,8 +28,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { GeminiRealIcon } from "@/components/gemini-icon";
+import { useAdminTheme } from "@/components/admin-theme-context";
+import { DashboardSuperPro } from "@/components/dashboard-super-pro";
 
 export default function Dashboard() {
+  const { adminTheme } = useAdminTheme();
   const { data: stats, isLoading: statsLoading } = useStats();
 
   // Fetch Gemini Activation Hub overview for top quick-access section
@@ -84,6 +87,18 @@ export default function Dashboard() {
   const dailyRevLkr = Math.round(((stats?.dailyRevenue || 0) / 100) * lkrRate).toLocaleString();
   const totalRevUsd = ((stats?.totalRevenue || 0) / 100).toFixed(2);
   const totalRevLkr = Math.round(((stats?.totalRevenue || 0) / 100) * lkrRate).toLocaleString();
+
+  if (adminTheme === "super_professional") {
+    return (
+      <DashboardSuperPro
+        stats={stats}
+        statsLoading={statsLoading}
+        geminiOverview={geminiOverview}
+        allOrders={allOrders}
+        ordersLoading={ordersLoading}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-in w-full overflow-x-hidden">

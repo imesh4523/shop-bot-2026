@@ -55,11 +55,15 @@ import { ProfileButton } from "./profile-button";
 import { AdminNotifier } from "./admin-notifier";
 import { ThemeToggle } from "./theme-toggle";
 import { GeminiRealIcon } from "./gemini-icon";
+import { useAdminTheme } from "./admin-theme-context";
+import { SuperProShell } from "./super-pro-shell";
+import { getAdminNavigation } from "./admin-nav-config";
 
 export function LayoutShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { user, logout } = useAuth();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const { adminTheme, setAdminTheme, isSavingTheme } = useAdminTheme();
 
   // Live polling for pending manual orders count (every 3 seconds - WhatsApp style indicator)
   const { data: manualOrdersPendingData } = useQuery<{ count: number }>({
@@ -73,57 +77,11 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
   });
   const pendingManualCount = manualOrdersPendingData?.count || 0;
 
-  const navigation = [
-    { name: 'Gemini', href: '/imeshadmindashbord/gemini', icon: GeminiRealIcon, highlight: true, isGemini: true },
-    { name: 'Dashboard', href: '/imeshadmindashbord', icon: LayoutDashboard },
-    { name: '📱 Live Store & Mobile Editor', href: '/imeshadmindashbord/live-store', icon: Smartphone, highlight: true },
-    { 
-      name: 'Manual Orders (Canva & YT)', 
-      href: '/imeshadmindashbord/manual-orders', 
-      icon: Mail, 
-      highlight: pendingManualCount > 0, 
-      badgeCount: pendingManualCount 
-    },
-    { name: '🛠️ Maintenance Mode', href: '/imeshadmindashbord/maintenance', icon: ShieldAlert, highlight: true },
-    { name: '⚡ API Store Tracker', href: '/imeshadmindashbord/connected-stores', icon: Network, highlight: true },
-    { name: 'Email Hub & Receipts', href: '/imeshadmindashbord/email-hub', icon: Mail },
-    { name: 'All Orders', href: '/imeshadmindashbord/all-orders', icon: Layers },
-    { name: 'API Keys', href: '/imeshadmindashbord/api-keys', icon: Key },
-    { name: 'Domain Automation', href: '/imeshadmindashbord/domain-automation', icon: Globe },
-    { name: 'PayHere Gateway', href: '/imeshadmindashbord/payhere', icon: CreditCard },
-    { name: 'Store Mesh Connect', href: '/imeshadmindashbord/store-mesh', icon: Network },
-    { name: 'Pre-Orders', href: '/imeshadmindashbord/preorders', icon: Clock },
-    { name: 'Customer Audit & Fix', href: '/imeshadmindashbord/customer-tracker', icon: ShieldCheck },
-    { name: '🚨 Advanced Error Checker', href: '/imeshadmindashbord/error-checker', icon: AlertOctagon, highlight: true },
-    { name: 'Update Reports & Trace', href: '/imeshadmindashbord/software-updates', icon: Sparkles, highlight: true },
-    { name: 'Broadcast', href: '/imeshadmindashbord/broadcast', icon: Megaphone },
-    { name: 'Products', href: '/imeshadmindashbord/products', icon: Package },
-    { name: '🔗 Product URLs / Slugs', href: '/imeshadmindashbord/product-slugs', icon: Globe, highlight: true },
-    { name: '🏷️ API Catalog & Pricing', href: '/imeshadmindashbord/api-catalog', icon: Tag, highlight: true },
-    { name: 'Hero Banners & Slider', href: '/imeshadmindashbord/hero-banners', icon: Sparkles },
-    { name: 'Best Sellers & Hot Deals', href: '/imeshadmindashbord/best-sellers', icon: Flame },
-    { name: 'Categories & Badges', href: '/imeshadmindashbord/categories-manager', icon: Tag },
-    { name: 'TunVN MMO Partner', href: '/imeshadmindashbord/tunvn', icon: Globe },
-    { name: 'N1Panel SMM', href: '/imeshadmindashbord/n1panel', icon: Share2 },
-    { name: 'SocialPanel.pro SMM', href: '/imeshadmindashbord/socialpanel', icon: Share2 },
-    { name: 'Sandromania Shop', href: '/imeshadmindashbord/sandromania', icon: ShoppingBag },
-    { name: 'Reseller API (CSxStore)', href: '/imeshadmindashbord/cssx-api', icon: Puzzle },
-    { name: 'Inventory', href: '/imeshadmindashbord/inventory', icon: Package },
-    { name: 'Orders', href: '/imeshadmindashbord/orders', icon: ShoppingCart },
-    { name: 'Support Tickets', href: '/imeshadmindashbord/support-tickets', icon: LifeBuoy },
-    { name: 'Payments', href: '/imeshadmindashbord/payments', icon: User },
-    { name: 'Database Backup', href: '/imeshadmindashbord/backups', icon: Database },
-    { name: 'Special Offers', href: '/imeshadmindashbord/special-offers', icon: Tag },
-    { name: 'Promo Codes', href: '/imeshadmindashbord/promo-codes', icon: Ticket },
-    { name: 'AWS Checker', href: '/imeshadmindashbord/aws-checker', icon: ShieldCheck },
-    { name: 'Users', href: '/imeshadmindashbord/users', icon: Users },
-    { name: 'Referral Program', href: '/imeshadmindashbord/referrals', icon: Users },
-    { name: 'Spam Protector', href: '/imeshadmindashbord/spam-protector', icon: ShieldAlert },
-    { name: 'Telegram Inspector', href: '/imeshadmindashbord/telegram-inspector', icon: Smile },
-    { name: 'Telegram AI', href: '/imeshadmindashbord/telegram-client', icon: Send },
-    { name: 'Auto Forward', href: '/imeshadmindashbord/forward', icon: Share2 },
-    { name: 'Settings', href: '/imeshadmindashbord/settings', icon: Settings },
-  ];
+  if (adminTheme === "super_professional") {
+    return <SuperProShell pendingManualCount={pendingManualCount}>{children}</SuperProShell>;
+  }
+
+  const navigation = getAdminNavigation(pendingManualCount);
 
   const NavContent = () => (
     <div className="flex flex-col h-full overflow-hidden">
@@ -241,7 +199,20 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="p-4 border-t border-white/5 bg-white/[0.01] relative overflow-hidden">
+          <div className="p-4 border-t border-white/5 bg-white/[0.01] relative overflow-hidden space-y-3">
+            <Button
+              type="button"
+              size="sm"
+              disabled={isSavingTheme}
+              onClick={() => {
+                setAdminTheme("super_professional");
+                setIsMobileOpen(false);
+              }}
+              className="w-full h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-white/15 text-xs font-bold justify-center gap-2"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              Switch to Super Professional
+            </Button>
             <div className="absolute inset-0 bg-gradient-to-t from-purple-500/10 to-transparent pointer-events-none" />
             <div className="relative text-[10px] text-white/30 font-black uppercase tracking-[0.3em] text-center">
               Developed by <span className="text-purple-400">Rochana Imesh</span>
@@ -255,7 +226,17 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
         <div className="flex-1 overflow-hidden min-h-0">
           <NavContent />
         </div>
-        <div className="mt-auto p-6 border-t border-white/5 bg-white/[0.01] space-y-4">
+        <div className="mt-auto p-6 border-t border-white/5 bg-white/[0.01] space-y-3">
+          <Button
+            type="button"
+            size="sm"
+            disabled={isSavingTheme}
+            onClick={() => setAdminTheme("super_professional")}
+            className="w-full h-9 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 text-zinc-100 border border-white/15 text-xs font-bold justify-center gap-2 shadow-lg"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+            Super Professional Theme
+          </Button>
           <div className="relative py-2 group/watermark">
             <div className="absolute inset-0 bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-purple-500/10 blur-xl opacity-0 group-hover/watermark:opacity-100 transition-opacity duration-700" />
             <div className="relative text-[10px] text-white/30 font-black uppercase tracking-[0.3em] text-center transition-all duration-500 group-hover/watermark:text-purple-400">
