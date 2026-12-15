@@ -15,6 +15,8 @@ window.I18N = {
   S: {
     status_ok:  { en:'Operational', vi:'Hoạt động', zh:'运行正常', ar:'يعمل', ru:'Работает', id:'Beroperasi' },
     status_down:{ en:'Maintenance', vi:'Bảo trì', zh:'维护中', ar:'صيانة', ru:'Обслуживание', id:'Pemeliharaan' },
+    status_paused:{ en:'Orders paused', vi:'Tạm dừng đơn', zh:'暂停接单', ar:'الطلبات متوقفة', ru:'Пауза заказов', id:'Pesanan dijeda' },
+    status_paused_time:{ en:'Paused · {t}', vi:'Tạm dừng · {t}', zh:'暂停 · {t}', ar:'متوقف · {t}', ru:'Пауза · {t}', id:'Dijeda · {t}' },
     tab_redeem:{ en:'Redeem', vi:'Đổi mã', zh:'兑换', ar:'تفعيل', ru:'Активация', id:'Tukar' },
     tab_history:{ en:'History', vi:'Lịch sử', zh:'历史记录', ar:'السجل', ru:'История', id:'Riwayat' },
     btn_submit:{ en:'Submit & activate', vi:'Gửi & kích hoạt', zh:'提交并激活', ar:'إرسال وتفعيل', ru:'Отправить и активировать', id:'Kirim & aktifkan' },
@@ -126,6 +128,12 @@ window.I18N = {
 
     /* ---- service state + errors ---- */
     maint_text:{ en:'Maintenance: new submissions are paused. Orders already sent carry on as usual.', vi:'Bảo trì: tạm dừng nhận đơn mới. Các đơn đã gửi vẫn được xử lý bình thường.', zh:'系统维护中，暂停提交新订单；已提交的订单照常处理。', ar:'صيانة: الإرسال الجديد متوقف. الطلبات المُرسلة تستمر كالمعتاد.', ru:'Техработы: новые заявки приостановлены. Уже отправленные заказы обрабатываются как обычно.', id:'Pemeliharaan: pengiriman baru dijeda. Pesanan yang sudah dikirim tetap diproses seperti biasa.' },
+    pause_text:{ en:'Queue is busy — new submissions are temporarily paused. Check back shortly.', vi:'Hàng chờ đang quá tải — tạm dừng nhận đơn mới trong ít phút.', zh:'当前队列较长，系统已暂停接收新订单，请稍后再试。', ar:'الطابور مزدحم حاليًا — تم إيقاف استقبال الطلبات مؤقتًا.', ru:'Очередь перегружена — приём новых заказов временно приостановлен.', id:'Antrean sedang penuh — penerimaan pesanan baru dijeda sementara.' },
+    pause_resumes_in:{ en:'Resumes in {t}', vi:'Mở lại sau {t}', zh:'预计 {t} 后恢复', ar:'يُستأنف خلال {t}', ru:'Возобновление через {t}', id:'Kembali dalam {t}' },
+    pause_checking:{ en:'Checking availability…', vi:'Đang kiểm tra trạng thái…', zh:'正在检查恢复状态…', ar:'جارٍ التحقق من التوفر…', ru:'Проверяем доступность…', id:'Memeriksa ketersediaan…' },
+    pause_recovered:{ en:'Service is back — ready to submit.', vi:'Hệ thống đã mở lại — có thể gửi đơn ngay.', zh:'服务已恢复，可以正常提交订单。', ar:'عادت الخدمة للعمل — يمكنك الإرسال الآن.', ru:'Сервис снова работает — можно отправлять заказы.', id:'Layanan sudah kembali — siap menerima pesanan.' },
+    maint_resumes_in:{ en:'Est. return in {t}', vi:'Dự kiến mở lại sau {t}', zh:'预计 {t} 后恢复', ar:'العودة المتوقعة خلال {t}', ru:'Ожидаемое возвращение через {t}', id:'Perkiraan kembali dalam {t}' },
+    k_orders_paused:{ en:'New orders are temporarily paused', vi:'Tạm dừng nhận đơn mới', zh:'暂停接收新订单', ar:'الطلبات الجديدة متوقفة مؤقتًا', ru:'Новые заказы временно приостановлены', id:'Pesanan baru dijeda sementara' },
     e_network:{ en:"Can't reach the server. Check your connection and try again.", vi:'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.', zh:'无法连接服务器，请检查网络后重试。', ar:'تعذّر الوصول إلى الخادم. تحقق من الاتصال وحاول مجددًا.', ru:'Нет связи с сервером. Проверьте соединение и попробуйте снова.', id:'Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.' },
     e_unavailable:{ en:'The activation service is temporarily unavailable. Please try again in a few minutes.', vi:'Dịch vụ kích hoạt tạm thời gián đoạn. Vui lòng thử lại sau vài phút.', zh:'激活服务暂时不可用，请几分钟后再试。', ar:'خدمة التفعيل غير متاحة مؤقتًا. حاول مجددًا بعد دقائق.', ru:'Сервис активации временно недоступен. Попробуйте через несколько минут.', id:'Layanan aktivasi sementara tidak tersedia. Coba lagi beberapa menit lagi.' },
     e_timeout:{ en:'The service is responding slowly. Please try again.', vi:'Dịch vụ phản hồi chậm. Vui lòng thử lại.', zh:'服务响应较慢，请重试。', ar:'الخدمة تستجيب ببطء. حاول مجددًا.', ru:'Сервис отвечает медленно. Попробуйте ещё раз.', id:'Layanan merespons lambat. Silakan coba lagi.' },

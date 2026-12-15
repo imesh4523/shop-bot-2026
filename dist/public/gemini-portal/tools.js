@@ -494,7 +494,7 @@
     key_disabled: 'kt_c_key_disabled', key_missing: 'kt_c_key_missing', batch_running: 'kt_e_batch_running',
     bad_rows: 'kt_e_bad_rows', too_many_keys: 'kt_e_too_many_keys', duplicate: 'kt_tr_f_dup',
     missing: 'kt_tr_f_missing', disabled: 'kt_tr_f_disabled',
-    maintenance: 'kt_c_maintenance', service_closed: 'kt_c_service_closed',
+    maintenance: 'kt_c_maintenance', orders_paused: 'kt_c_orders_paused', service_closed: 'kt_c_service_closed',
     login_failed: 'kt_c_login_failed', acct_disabled: 'kt_c_acct_disabled', has_sub: 'kt_c_has_sub', payment: 'kt_c_payment',
     family: 'kt_c_family', region: 'kt_c_region', needs_verify: 'kt_c_needs_verify', rejected: 'kt_c_rejected', temp: 'kt_c_temp',
     bad_format: 'kt_c_bad_format', rate_limited: 'kt_c_rate', busy: 'kt_c_busy', blocked: 'kt_c_blocked', bad_key: 'kt_p_key_bad',
@@ -1006,6 +1006,12 @@
     }
 
     /* ---------- service status (cost per account, maintenance) ---------- */
+    function fmtPauseTime(sec) {
+      sec = Math.max(0, Math.floor(Number(sec) || 0));
+      var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      var pad = function (n) { return n < 10 ? '0' + n : String(n); };
+      return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+    }
     function loadStatus(force) {
       if (S.statusBusy || (!force && now() - S.statusAt < 60000)) return;
       S.statusBusy = true;
@@ -1016,16 +1022,23 @@
         S.statusAt = now();
         S.cost = num(d.cost) > 0 ? num(d.cost) : 1;
         S.maint = !!d.maintenance;
-        S.closed = d.accepting === false;
+        S.paused = !!d.orders_paused;
+        S.pauseRem = d.pause_remaining_seconds != null ? num(d.pause_remaining_seconds) : null;
+        S.closed = d.accepting === false && !S.maint && !S.paused;
         paintMaint(); recompute();
       });
     }
-    /* the banner: our outage first (red, like the page's own banner), then the service's maintenance / closed */
+    /* the banner: our outage first (red, like the page's own banner), then maintenance / paused countdown / closed */
     function paintMaint() {
       var down = outage();
-      maint.hidden = !(down || S.maint || S.closed);
+      maint.hidden = !(down || S.maint || S.paused || S.closed);
       maint.classList.toggle('is-bad', down);
-      setText(maint.lastChild, down ? T('kt_s_down') : (S.maint ? T('kt_s_maint') : (S.closed ? T('kt_s_closed') : '')));
+      var msg = '';
+      if (down) msg = T('kt_s_down');
+      else if (S.maint) msg = T('kt_s_maint');
+      else if (S.paused) msg = (S.pauseRem != null && S.pauseRem > 0) ? T('kt_s_paused', { t: fmtPauseTime(S.pauseRem) }) : T('kt_s_paused_wait');
+      else if (S.closed) msg = T('kt_s_closed');
+      setText(maint.lastChild, msg);
     }
 
     /* ---------- one invalid box at a time (item 1e) ---------- */
@@ -1169,6 +1182,7 @@
     function message(p) {
       if (outage()) return { k: 'kt_s_down', tone: 'bad' };
       if (S.maint) return { k: 'kt_s_maint', tone: 'warn' };
+      if (S.paused) return { k: 'kt_s_paused_wait', tone: 'warn' };
       if (S.closed) return { k: 'kt_s_closed', tone: 'warn' };
       if (S.bad) return { k: S.bad.m.k, n: S.bad.m.n, tone: 'bad' };   // the marked box says what is wrong with it
       if (!S.keys.length && !S.accs.length) return { k: 'kt_s_empty', tone: '' };
@@ -1246,7 +1260,7 @@
       est.textContent = n ? TP('kt_est', p.credits) : '';
       est.classList.toggle('is-over', p.shortBy > 0);
       label(bSend, n ? TP('kt_btn_redeem', n) : T('kt_btn_redeem0'));
-      block(bSend, down || S.maint || S.closed);
+      block(bSend, down || S.maint || S.paused || S.closed);
       block(bCheck, down);
       bCheck.classList.toggle('kt-cta', !!p.unchecked && !p.issues.length && !down);
       paintPreview();
@@ -1432,7 +1446,7 @@
       var p = S.plan;
       if (S.sending || !p) return;
       if (outage()) { sayOutage(); return; }
-      if (S.maint || S.closed) { toast('err', T(S.maint ? 'kt_s_maint' : 'kt_s_closed')); return; }
+      if (S.maint || S.paused || S.closed) { toast('err', T(S.maint ? 'kt_s_maint' : S.paused ? 'kt_s_paused_wait' : 'kt_s_closed')); return; }
       // the first thing that is wrong, in reading order: the Keys box, the Accounts box, the check, what it found
       var bad = keysBad(p, false), f = 'k';
       if (!bad) { bad = accsBad(); f = 'a'; }
@@ -1513,8 +1527,8 @@
         else if (code === 'batch_running') toast('err', title, T('kt_e_batch_running'));
         else if (code === 'too_many_keys') toast('err', title, T('kt_e_too_many_keys'));
         else if (code === 'busy') toast('err', title, T('kt_e_busy'));
+        else if (code === 'orders_paused' || code === 'maintenance' || code === 'service_closed') { toast('err', title, codeText(code)); loadStatus(true); }
         else if (code === 'unavailable' || r.status >= 500) toast('err', title, T('kt_e_unavailable'));
-        else if (code === 'maintenance' || code === 'service_closed') { toast('err', title, codeText(code)); loadStatus(true); }
         else toast('err', title, codeText(code, 'kt_e_generic'));
       });
     }
@@ -2168,6 +2182,18 @@
       if (down) return;
       loadStatus(true);
       if (S.batch) { if (S.batch.parts.some(function (p) { return !p.done; })) { S.pollFails = 0; pollSoon(0); } S.liveFails = 0; liveSoon(300); }
+    });
+    document.addEventListener('gem:status', function (e) {
+      var d = (e && e.detail && e.detail.status) || null;
+      if (!d) return;
+      var rem = e.detail.remaining;
+      var changed = (S.maint !== !!d.maintenance) || (S.paused !== !!d.orders_paused) || (S.closed !== (d.accepting === false && !d.maintenance && !d.orders_paused));
+      S.maint = !!d.maintenance;
+      S.paused = !!d.orders_paused;
+      S.pauseRem = rem != null ? rem : (d.pause_remaining_seconds != null ? num(d.pause_remaining_seconds) : null);
+      S.closed = d.accepting === false && !S.maint && !S.paused;
+      paintMaint();
+      if (changed) { S.lastMsg = ''; recompute(); }
     });
     function onShow() {
       clearMarks();                     // back on the tab: no red box left from before

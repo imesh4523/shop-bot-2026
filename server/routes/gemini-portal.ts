@@ -53,6 +53,8 @@ function sendPortalError(res: Response, err: unknown) {
       "unavailable",
       "bad_key",
       "backup_bad",
+      "orders_paused",
+      "maintenance",
     ]);
     const code = passthrough.has(err.errorCode) ? err.errorCode : mapped;
     const payload: any = {
@@ -60,6 +62,15 @@ function sendPortalError(res: Response, err: unknown) {
       msg: { code },
     };
     if (err.retryAfter) payload.retry = err.retryAfter;
+    if (code === "orders_paused" || code === "maintenance") {
+      if (err.data?.reason) payload.reason = String(err.data.reason);
+      if (err.data?.resume_at != null && Number.isFinite(Number(err.data.resume_at))) {
+        payload.resume_at = Number(err.data.resume_at);
+      }
+      if (err.data?.remaining_seconds != null && Number.isFinite(Number(err.data.remaining_seconds))) {
+        payload.remaining_seconds = Math.max(0, Math.floor(Number(err.data.remaining_seconds)));
+      }
+    }
     if (err.data?.localVerified === true && err.data?.order) payload.order = err.data.order;
     if (err.data?.localVerified === true && err.data?.rows) payload.rows = err.data.rows;
     return res.status(err.status >= 400 && err.status < 600 ? err.status : 400).json(payload);
@@ -395,6 +406,8 @@ export function registerGeminiRoutes(
           legacyUrl: LEGACY_GEMINI_API_BASE,
         },
         queue,
+        upstreamMaintenance: GeminiService.getUpstreamMaintenanceState(),
+        serverTime: Math.floor(Date.now() / 1000),
         stats: {
           partnerKeysCount: partnerKeys.length,
           activePartnerKeysCount: partnerKeys.filter((k) => k.status === "active").length,

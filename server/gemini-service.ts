@@ -74,6 +74,8 @@ const UPSTREAM_TO_PORTAL_ERROR: Record<string, string> = {
   name_field_not_found: "other",
   unknown_error: "other",
   rate_limited: "rate_limited",
+  orders_paused: "orders_paused",
+  maintenance: "maintenance",
   upstream_unavailable: "unavailable",
   provider_status_unconfirmed: "unavailable",
   submission_outcome_unknown: "uncertain",
@@ -335,6 +337,16 @@ export function mapTaskToPortalJson(task: GeminiTaskRow) {
   };
 }
 
+export interface UpstreamMaintenanceState {
+  enabled: boolean;
+  reason: string | null;
+  ordersPaused: boolean;
+  pauseReason: string | null;
+  pauseRemainingSeconds: number | null;
+  pauseResumeAt: number | null;
+  fetchedAt: number;
+}
+
 export class UpstreamApiError extends Error {
   status: number;
   errorCode: string;
@@ -354,6 +366,7 @@ let cachedQueue: { data: GeminiQueueInfo | null; fetchedAt: number } = { data: n
 let queueInFlight: Promise<GeminiQueueInfo | null> | null = null;
 let cachedConfig: { data: GeminiConfig; fetchedAt: number } | null = null;
 let warmPortalStatus: { httpStatus: number; payload: Record<string, any>; fetchedAt: number } | null = null;
+let lastUpstreamMaintenance: UpstreamMaintenanceState | null = null;
 let statusRefreshInFlight: Promise<{ httpStatus: number; payload: Record<string, any>; fetchedAt: number }> | null = null;
 let statusWarmupStarted = false;
 let refMissStreak = 0;
@@ -649,6 +662,15 @@ export class GeminiService {
                 : res.status >= 500
                   ? "upstream_unavailable"
                   : "bad_request");
+        // Immediately sync warm portal status if a live submission or operation hits upstream pause/maintenance
+        if (
+          res.status === 503 &&
+          (errCode === "orders_paused" || errCode === "maintenance") &&
+          !cleanPath.startsWith("/maintenance") &&
+          !cleanPath.startsWith("/queue")
+        ) {
+          this.refreshWarmStatusSnapshot().catch(() => {});
+        }
         throw new UpstreamApiError(res.status, errCode, data?.message || `Partner API error (${res.status})`, data, retryAfter);
       }
 
@@ -852,29 +874,80 @@ export class GeminiService {
       const christmasRaw = await this.getSetting("CHRISTMAS_MODE");
       const christmasEnabled = christmasRaw !== "false";
 
+      const parseUpstreamMaintenance = (m: any, nowMs: number): UpstreamMaintenanceState => {
+        const nowSec = Math.floor(nowMs / 1000);
+        const enabled = Boolean(m?.enabled);
+        const ordersPaused = Boolean(m?.orders_paused);
+        const pauseResumeAt =
+          m?.pause_resume_at != null && Number.isFinite(Number(m.pause_resume_at))
+            ? Number(m.pause_resume_at)
+            : null;
+        let pauseRemainingSeconds =
+          m?.pause_remaining_seconds != null && Number.isFinite(Number(m.pause_remaining_seconds))
+            ? Math.max(0, Math.floor(Number(m.pause_remaining_seconds)))
+            : null;
+        if (pauseRemainingSeconds === null && pauseResumeAt !== null) {
+          pauseRemainingSeconds = Math.max(0, pauseResumeAt - nowSec);
+        }
+        const reason = m?.reason ? String(m.reason).trim() : "";
+        const pauseReason = m?.pause_reason ? String(m.pause_reason).trim() : "";
+        return {
+          enabled,
+          reason: reason || null,
+          ordersPaused,
+          pauseReason: pauseReason || null,
+          pauseRemainingSeconds,
+          pauseResumeAt,
+          fetchedAt: nowMs,
+        };
+      };
+
       const buildOkPayload = (opts: {
         maintenance?: boolean;
         accepting?: boolean;
         notice?: any;
         notice_id?: any;
+        ordersPaused?: boolean;
+        pauseReason?: string | null;
+        pauseResumeAt?: number | null;
+        pauseRemainingSeconds?: number | null;
+        maintenanceReason?: string | null;
         queue: { waiting: number; processing: number } | null;
-      }) => ({
-        ok: true,
-        maintenance: opts.maintenance ?? cfg.maintenance,
-        accepting: opts.accepting ?? cfg.accepting,
-        christmas: christmasEnabled,
-        notice: opts.notice ?? (cfg.noticeText ? { code: "other", vars: { text: cfg.noticeText } } : null),
-        notice_id: opts.notice_id ?? (cfg.noticeId || null),
-        cost: 1,
-        tz: 480,
-        queue: opts.queue,
-      });
+      }) => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const resumeAt = opts.pauseResumeAt ?? null;
+        const remaining =
+          opts.pauseRemainingSeconds != null
+            ? Math.max(0, opts.pauseRemainingSeconds)
+            : resumeAt != null
+              ? Math.max(0, resumeAt - nowSec)
+              : null;
+        return {
+          ok: true,
+          maintenance: opts.maintenance ?? cfg.maintenance,
+          accepting: (opts.accepting ?? cfg.accepting) && !opts.ordersPaused && !(opts.maintenance ?? cfg.maintenance),
+          orders_paused: Boolean(opts.ordersPaused),
+          pause_reason: opts.pauseReason ?? null,
+          pause_resume_at: resumeAt,
+          pause_remaining_seconds: remaining,
+          maintenance_reason: opts.maintenanceReason ?? null,
+          server_time: nowSec,
+          christmas: christmasEnabled,
+          notice: opts.notice ?? (cfg.noticeText ? { code: "other", vars: { text: cfg.noticeText } } : null),
+          notice_id: opts.notice_id ?? (cfg.noticeId || null),
+          cost: 1,
+          tz: 480,
+          queue: opts.queue,
+        };
+      };
 
       if (cfg.maintenance) {
+        lastUpstreamMaintenance = null;
         const snap = {
           httpStatus: 200,
           payload: buildOkPayload({
             maintenance: true,
+            accepting: false,
             queue: cachedQueue.data ? { waiting: cachedQueue.data.queued, processing: cachedQueue.data.subscribing } : null,
           }),
           fetchedAt: now,
@@ -883,18 +956,24 @@ export class GeminiService {
         return snap;
       }
 
+      let upstreamMaint: UpstreamMaintenanceState | null = null;
       let upstreamMaintenance = false;
       let upstreamNoticeText = "";
 
-      // New provider supports unauthenticated GET /maintenance with live queue & maintenance reason.
+      // New provider supports unauthenticated GET /maintenance with live queue, maintenance reason & orders_paused countdown.
       // Legacy provider (subcription.online) returns 404 on /maintenance and falls back to /queue + probeReferenceStatus.
       let maintenanceSupported = false;
       try {
         const mRes = await this.upstreamRequest("GET", "/maintenance", { timeoutMs: 4000 });
         if (mRes.data && typeof mRes.data === "object" && (mRes.data.queue || mRes.data.maintenance)) {
           maintenanceSupported = true;
-          upstreamMaintenance = Boolean(mRes.data.maintenance?.enabled);
-          upstreamNoticeText = upstreamMaintenance ? String(mRes.data.maintenance?.reason || "").trim() : "";
+          upstreamMaint = parseUpstreamMaintenance(mRes.data.maintenance, Date.now());
+          lastUpstreamMaintenance = upstreamMaint;
+          upstreamMaintenance = upstreamMaint.enabled;
+          upstreamNoticeText =
+            (upstreamMaint.enabled ? upstreamMaint.reason : upstreamMaint.ordersPaused ? upstreamMaint.pauseReason : "") || "";
+
+          let qObj: { waiting: number; processing: number } | null = null;
           if (mRes.data.queue && typeof mRes.data.queue === "object") {
             const qData: GeminiQueueInfo = {
               queued: Number(mRes.data.queue.queued ?? 0),
@@ -902,29 +981,82 @@ export class GeminiService {
               updated_at: mRes.data.queue.updated_at ? Number(mRes.data.queue.updated_at) : Math.floor(now / 1000),
             };
             cachedQueue = { data: qData, fetchedAt: Date.now() };
+            qObj = { waiting: qData.queued, processing: qData.subscribing };
+          } else if (cachedQueue.data && !upstreamMaint.enabled) {
+            qObj = { waiting: cachedQueue.data.queued, processing: cachedQueue.data.subscribing };
+          } else if (upstreamMaint.enabled) {
+            cachedQueue = { data: null, fetchedAt: Date.now() };
+          }
+
+          refMissStreak = 0;
+          const snap = {
+            httpStatus: 200,
+            payload: buildOkPayload({
+              maintenance: Boolean(cfg.maintenance || upstreamMaint.enabled),
+              accepting: cfg.accepting && !upstreamMaint.enabled && !upstreamMaint.ordersPaused,
+              ordersPaused: upstreamMaint.ordersPaused && !upstreamMaint.enabled,
+              pauseReason: upstreamMaint.pauseReason,
+              pauseResumeAt: upstreamMaint.pauseResumeAt,
+              pauseRemainingSeconds: upstreamMaint.pauseRemainingSeconds,
+              maintenanceReason: upstreamMaint.reason,
+              notice: cfg.noticeText
+                ? { code: "other", vars: { text: cfg.noticeText } }
+                : upstreamNoticeText
+                  ? { code: "other", vars: { text: upstreamNoticeText } }
+                  : null,
+              queue: qObj,
+            }),
+            fetchedAt: Date.now(),
+          };
+          warmPortalStatus = snap;
+          return snap;
+        }
+      } catch (err: any) {
+        if (!(err instanceof UpstreamApiError && err.status === 404)) {
+          if (
+            err instanceof UpstreamApiError &&
+            (err.errorCode === "orders_paused" || err.errorCode === "maintenance")
+          ) {
+            const isPaused = err.errorCode === "orders_paused";
+            const resumeAt = err.data?.resume_at != null ? Number(err.data.resume_at) : null;
+            const remaining =
+              err.data?.remaining_seconds != null
+                ? Math.max(0, Number(err.data.remaining_seconds))
+                : resumeAt != null
+                  ? Math.max(0, resumeAt - Math.floor(Date.now() / 1000))
+                  : null;
+            const reason = err.data?.reason ? String(err.data.reason).trim() : null;
+            lastUpstreamMaintenance = {
+              enabled: !isPaused,
+              reason: !isPaused ? reason : null,
+              ordersPaused: isPaused,
+              pauseReason: isPaused ? reason : null,
+              pauseRemainingSeconds: remaining,
+              pauseResumeAt: resumeAt,
+              fetchedAt: Date.now(),
+            };
             refMissStreak = 0;
             const snap = {
               httpStatus: 200,
               payload: buildOkPayload({
-                maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
-                notice: cfg.noticeText
-                  ? { code: "other", vars: { text: cfg.noticeText } }
-                  : upstreamNoticeText
-                    ? { code: "other", vars: { text: upstreamNoticeText } }
-                    : null,
-                queue: { waiting: qData.queued, processing: qData.subscribing },
+                maintenance: Boolean(cfg.maintenance || !isPaused),
+                accepting: false,
+                ordersPaused: isPaused,
+                pauseReason: isPaused ? reason : null,
+                pauseResumeAt: resumeAt,
+                pauseRemainingSeconds: remaining,
+                maintenanceReason: !isPaused ? reason : null,
+                notice: reason ? { code: "other", vars: { text: reason } } : null,
+                queue: cachedQueue.data ? { waiting: cachedQueue.data.queued, processing: cachedQueue.data.subscribing } : null,
               }),
               fetchedAt: Date.now(),
             };
             warmPortalStatus = snap;
             return snap;
           }
-        }
-      } catch (err: any) {
-        if (!(err instanceof UpstreamApiError && err.status === 404)) {
           if (
             err instanceof UpstreamApiError &&
-            (err.errorCode === "maintenance" || err.errorCode === "upstream_unavailable" || err.status >= 500)
+            (err.errorCode === "upstream_unavailable" || err.status >= 500)
           ) {
             cachedQueue = { data: null, fetchedAt: Date.now() };
             const snap = {
@@ -944,9 +1076,12 @@ export class GeminiService {
       if (cdk) {
         try {
           const r = await this.upstreamRequest("GET", "/queue", { cdk, timeoutMs: 4000 });
-          if (r.data?.maintenance?.enabled) {
-            upstreamMaintenance = true;
-            upstreamNoticeText = String(r.data.maintenance?.reason || "").trim();
+          if (r.data?.maintenance && typeof r.data.maintenance === "object") {
+            upstreamMaint = parseUpstreamMaintenance(r.data.maintenance, Date.now());
+            lastUpstreamMaintenance = upstreamMaint;
+            upstreamMaintenance = upstreamMaint.enabled;
+            upstreamNoticeText =
+              (upstreamMaint.enabled ? upstreamMaint.reason : upstreamMaint.ordersPaused ? upstreamMaint.pauseReason : "") || "";
           }
           if (r.data?.queue && typeof r.data.queue === "object") {
             const qData: GeminiQueueInfo = {
@@ -960,6 +1095,12 @@ export class GeminiService {
               httpStatus: 200,
               payload: buildOkPayload({
                 maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
+                accepting: cfg.accepting && !upstreamMaintenance && !(upstreamMaint?.ordersPaused),
+                ordersPaused: Boolean(upstreamMaint?.ordersPaused && !upstreamMaintenance),
+                pauseReason: upstreamMaint?.pauseReason ?? null,
+                pauseResumeAt: upstreamMaint?.pauseResumeAt ?? null,
+                pauseRemainingSeconds: upstreamMaint?.pauseRemainingSeconds ?? null,
+                maintenanceReason: upstreamMaint?.reason ?? null,
                 notice: cfg.noticeText
                   ? { code: "other", vars: { text: cfg.noticeText } }
                   : upstreamNoticeText
@@ -1060,6 +1201,7 @@ export class GeminiService {
 
       // Partner API responded ONLINE -> stay operational & auto-sync
       if (subcriptionOnlineUp) {
+        if (!upstreamMaint) lastUpstreamMaintenance = null;
         refMissStreak = 0;
         const local = await this.getLocalActiveQueueCounts();
         cachedQueue = { data: local, fetchedAt: Date.now() };
@@ -1067,6 +1209,12 @@ export class GeminiService {
           httpStatus: 200,
           payload: buildOkPayload({
             maintenance: Boolean(cfg.maintenance || upstreamMaintenance),
+            accepting: cfg.accepting && !upstreamMaintenance && !(upstreamMaint?.ordersPaused),
+            ordersPaused: Boolean(upstreamMaint?.ordersPaused && !upstreamMaintenance),
+            pauseReason: upstreamMaint?.pauseReason ?? null,
+            pauseResumeAt: upstreamMaint?.pauseResumeAt ?? null,
+            pauseRemainingSeconds: upstreamMaint?.pauseRemainingSeconds ?? null,
+            maintenanceReason: upstreamMaint?.reason ?? null,
             queue: { waiting: local.queued, processing: local.subscribing },
           }),
           fetchedAt: Date.now(),
@@ -1101,28 +1249,83 @@ export class GeminiService {
     return statusRefreshInFlight;
   }
 
+  public static getUpstreamMaintenanceState(): UpstreamMaintenanceState | null {
+    if (!lastUpstreamMaintenance) return null;
+    if (lastUpstreamMaintenance.pauseResumeAt != null && lastUpstreamMaintenance.ordersPaused) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      return {
+        ...lastUpstreamMaintenance,
+        pauseRemainingSeconds: Math.max(0, lastUpstreamMaintenance.pauseResumeAt - nowSec),
+      };
+    }
+    return lastUpstreamMaintenance;
+  }
+
   public static async getPortalStatusFast(): Promise<{
     httpStatus: number;
     payload: Record<string, any>;
     fetchedAt: number;
   }> {
     this.startStatusWarmup();
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+
     if (warmPortalStatus) {
+      const staleMs = nowMs - warmPortalStatus.fetchedAt;
+      const resumeAt = warmPortalStatus.payload?.pause_resume_at;
+      const pauseJustExpired =
+        Boolean(warmPortalStatus.payload?.orders_paused) &&
+        typeof resumeAt === "number" &&
+        nowSec >= resumeAt &&
+        Math.floor(warmPortalStatus.fetchedAt / 1000) <= resumeAt;
+
+      if (pauseJustExpired) {
+        await Promise.race([
+          this.refreshWarmStatusSnapshot().catch(() => warmPortalStatus),
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]);
+      } else if (staleMs > 5000 && !statusRefreshInFlight) {
+        this.refreshWarmStatusSnapshot().catch(() => {});
+      }
+
+      if (warmPortalStatus.httpStatus === 200 && warmPortalStatus.payload) {
+        const freshNowSec = Math.floor(Date.now() / 1000);
+        const snapResumeAt = warmPortalStatus.payload.pause_resume_at;
+        const freshRemaining =
+          warmPortalStatus.payload.orders_paused && typeof snapResumeAt === "number"
+            ? Math.max(0, snapResumeAt - freshNowSec)
+            : warmPortalStatus.payload.pause_remaining_seconds ?? null;
+        return {
+          ...warmPortalStatus,
+          payload: {
+            ...warmPortalStatus.payload,
+            server_time: freshNowSec,
+            pause_remaining_seconds: freshRemaining,
+          },
+        };
+      }
       return warmPortalStatus;
     }
+
     const fallback = {
       httpStatus: 200,
       payload: {
         ok: true,
         maintenance: false,
         accepting: true,
+        orders_paused: false,
+        pause_reason: null,
+        pause_resume_at: null,
+        pause_remaining_seconds: null,
+        maintenance_reason: null,
+        server_time: nowSec,
         notice: null,
         notice_id: null,
         cost: 1,
         tz: 480,
         queue: { waiting: 0, processing: 0 },
       },
-      fetchedAt: Date.now(),
+      fetchedAt: nowMs,
     };
     const raced = await Promise.race([
       this.refreshWarmStatusSnapshot().catch(() => fallback),

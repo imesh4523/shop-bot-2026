@@ -191,6 +191,16 @@ interface OverviewResponse {
     subscribing: number;
     updated_at?: number;
   } | null;
+  upstreamMaintenance?: {
+    enabled: boolean;
+    reason: string | null;
+    ordersPaused: boolean;
+    pauseReason: string | null;
+    pauseRemainingSeconds: number | null;
+    pauseResumeAt: number | null;
+    fetchedAt: number;
+  } | null;
+  serverTime?: number;
   stats: {
     partnerKeysCount: number;
     activePartnerKeysCount: number;
@@ -287,8 +297,35 @@ export default function GeminiPage() {
       if (!res.ok) throw new Error("Failed to load Gemini overview");
       return res.json();
     },
-    refetchInterval: 6000,
+    refetchInterval: (query) => {
+      const um = query.state.data?.upstreamMaintenance;
+      return um?.enabled || um?.ordersPaused ? 2500 : 6000;
+    },
   });
+
+  const [nowEpochSec, setNowEpochSec] = useState(() => Math.floor(Date.now() / 1000));
+  const upstreamMaint = data?.upstreamMaintenance;
+  const serverClockOffset = data?.serverTime ? data.serverTime - Math.floor(Date.now() / 1000) : 0;
+  const upstreamRemainingSec =
+    upstreamMaint?.ordersPaused && upstreamMaint?.pauseResumeAt
+      ? Math.max(0, upstreamMaint.pauseResumeAt - (nowEpochSec + serverClockOffset))
+      : upstreamMaint?.pauseRemainingSeconds ?? null;
+
+  useEffect(() => {
+    if (!upstreamMaint?.ordersPaused && !upstreamMaint?.enabled) return;
+    setNowEpochSec(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => {
+      setNowEpochSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [upstreamMaint?.ordersPaused, upstreamMaint?.enabled, upstreamMaint?.pauseResumeAt]);
+
+  useEffect(() => {
+    if (upstreamMaint?.ordersPaused && upstreamRemainingSec === 0) {
+      const t = setTimeout(() => refetch(), 1200);
+      return () => clearTimeout(t);
+    }
+  }, [upstreamMaint?.ordersPaused, upstreamRemainingSec, refetch]);
 
   useEffect(() => {
     if (data?.config) {
@@ -1259,6 +1296,38 @@ export default function GeminiPage() {
           </Button>
         </div>
       </div>
+
+      {/* Upstream Maintenance / Queue Pause Live Banner */}
+      {(upstreamMaint?.enabled || upstreamMaint?.ordersPaused) && (
+        <div
+          className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+            upstreamMaint.enabled
+              ? "bg-rose-500/10 border-rose-500/30 text-rose-200"
+              : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-sm">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <span className="font-bold">
+                {upstreamMaint.enabled ? "Provider Maintenance Active" : "Provider Temporarily Paused New Orders"}
+              </span>
+              {(upstreamMaint.enabled ? upstreamMaint.reason : upstreamMaint.pauseReason) && (
+                <span className="text-white/80 ml-2">
+                  — {upstreamMaint.enabled ? upstreamMaint.reason : upstreamMaint.pauseReason}
+                </span>
+              )}
+            </div>
+          </div>
+          {upstreamMaint.ordersPaused && upstreamRemainingSec !== null && (
+            <div className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-black/30 border border-white/10 shrink-0 self-start sm:self-center">
+              {upstreamRemainingSec > 0
+                ? `Resumes in ${Math.floor(upstreamRemainingSec / 60)}:${String(upstreamRemainingSec % 60).padStart(2, "0")}`
+                : "Checking recovery…"}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Summary Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -199,7 +199,7 @@ async function apiCall(method, path, body, opts) {
 const state = {
   key: '',                    // the verified CDK (its orders fill the live panel)
   card: null,                 // normalized key info
-  status: { maintenance: false, accepting: true, notice: null, notice_id: null, cost: 1 },
+  status: { maintenance: false, orders_paused: false, pause_reason: null, pause_resume_at: null, pause_remaining_seconds: null, maintenance_reason: null, accepting: true, notice: null, notice_id: null, cost: 1 },
   lang: 'en',
   submitting: false,
   retryOf: '',                // order id whose account the form was refilled from ("Try again")
@@ -270,7 +270,7 @@ const MSG = {
   task_missing: 'k_not_found', n_tasks: 'srv_n_tasks', login_failed: 'srv_login_failed',
   twofa_bad: 'srv_2fa_bad', acct_disabled: 'srv_acct_disabled', has_sub: 'srv_has_sub', payment: 'srv_payment',
   family: 'srv_family', region: 'srv_region', needs_verify: 'k_needs_verify', rejected: 'srv_rejected', temp: 'srv_temp',
-  maintenance: 'maint_text', rate_limited: 'e_rate', service_closed: 'k_service_closed', bad_format: 'k_bad_format',
+  notice: 'srv_other', maintenance: 'maint_text', orders_paused: 'pause_text', rate_limited: 'e_rate', service_closed: 'k_service_closed', bad_format: 'k_bad_format',
   not_cancellable: 'k_cannot_cancel', activated: 'st_activated', link_ready: 'st_link_ready', done: 'st_done',
   queued: 'st_queued', running: 'st_running', signing_in: 'step_logging_in', waiting_device: 'q_waiting',
   busy: 'e_busy', blocked: 'e_blocked', bad_key: 'k_bad_key', bad_request: 'e_invalid',
@@ -1065,13 +1065,77 @@ function putKey(k) {
 /* live: the header queue's poll - it touches the page only when something changed (only the queue changed: only the
    pill is updated), so a quiet poll costs one small request and no DOM work */
 let statusSig = '', queueSig = '';
+let statusClockOffsetSec = 0, statusFetchedAtMs = 0, countdownTimer = 0, lastZeroProbeAt = 0, wasServiceBlocked = false;
+
+function formatCountdown(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function getPauseRemainingSec(s = state.status) {
+  if (!s) return null;
+  if (typeof s.pause_resume_at === 'number' && Number.isFinite(s.pause_resume_at)) {
+    const srvNow = (Date.now() / 1000) + statusClockOffsetSec;
+    return Math.max(0, Math.ceil(s.pause_resume_at - srvNow));
+  }
+  if (typeof s.pause_remaining_seconds === 'number' && Number.isFinite(s.pause_remaining_seconds) && statusFetchedAtMs) {
+    const elapsed = (Date.now() - statusFetchedAtMs) / 1000;
+    return Math.max(0, Math.ceil(s.pause_remaining_seconds - elapsed));
+  }
+  return null;
+}
+
+function buildPausedBannerText(s = state.status) {
+  if (!s) return '';
+  const rem = getPauseRemainingSec(s);
+  if (s.maintenance) {
+    const base = s.maintenance_reason || t('maint_text');
+    return rem !== null && rem > 0
+      ? `${base} · ${t('maint_resumes_in', { t: formatCountdown(rem) })}`
+      : base;
+  }
+  if (s.orders_paused) {
+    const timerTxt = rem === null ? '' : (rem > 0 ? t('pause_resumes_in', { t: formatCountdown(rem) }) : t('pause_checking'));
+    const reasonTxt = s.pause_reason || t('pause_text');
+    return timerTxt ? `${timerTxt} — ${reasonTxt}` : reasonTxt;
+  }
+  return '';
+}
+
+function emitStatusEvent() {
+  try {
+    document.dispatchEvent(new CustomEvent('gem:status', {
+      detail: { status: state.status, remaining: getPauseRemainingSec(state.status) }
+    }));
+  } catch {}
+}
+
 async function loadStatus(bg, live) {
   try {
     const s = live ? await api.statusLive() : await api.status(bg);
     liveMiss = 0;
-    state.status = { ...state.status, ...s }; state.statusRead = true;
-    const { queue, ...rest } = state.status;
+    if (typeof s.server_time === 'number' && Number.isFinite(s.server_time)) {
+      statusClockOffsetSec = s.server_time - (Date.now() / 1000);
+    }
+    statusFetchedAtMs = Date.now();
+    const prevBlocked = wasServiceBlocked;
+    state.status = {
+      ...state.status,
+      ...s,
+      orders_paused: Boolean(s.orders_paused),
+      maintenance: Boolean(s.maintenance),
+    };
+    state.statusRead = true;
+    const nowBlocked = !health.bad && (state.status.maintenance || state.status.orders_paused || state.status.accepting === false);
+    wasServiceBlocked = nowBlocked;
+
+    const { queue, server_time: _st, pause_remaining_seconds: _prs, ...rest } = state.status;
     const sig = JSON.stringify(rest) + '|' + health.bad, qs = JSON.stringify(queue);
+    if (prevBlocked && !nowBlocked && !health.bad && live) {
+      toast('ok', t('status_ok'), t('pause_recovered'));
+    }
     if (live && sig === statusSig) {
       if (qs !== queueSig) { queueSig = qs; renderQueue(); }
       return;
@@ -1087,12 +1151,16 @@ async function loadStatus(bg, live) {
 /* owner, 3 Dec: the header's Queue / Processing counts are LIVE, exactly like the 12-month site - read again every
    second while the tab is shown (one shared server reading serves every visitor; a quiet second costs one small
    request and no DOM work). A refused or lost read waits a little longer before the next (2 s, 4 s, ... at most 10 s,
-   the 12-month backoff); while the server has no numbers at all, every 5 s. A hidden tab never looks (back in view: at
-   once); an outage has its own look (health.probe) and this loop only idles until it is over. */
-const LIVE_MS = 1000, IDLE_MS = 5000;
+   the 12-month backoff); while the server has no numbers at all, every 5 s (or 2 s during pause/maintenance for quick auto-recovery). */
+const LIVE_MS = 1000, PAUSE_MS = 2000, IDLE_MS = 5000;
 let statusTimer = 0, liveMiss = 0;
-const statusPace = () => (state.statusRead && !state.status.queue ? IDLE_MS
-  : liveMiss ? Math.min(10000, LIVE_MS * 2 ** liveMiss) : LIVE_MS);
+const statusPace = () => {
+  if (liveMiss) return Math.min(10000, LIVE_MS * 2 ** liveMiss);
+  if (state.statusRead && !state.status.queue) {
+    return (state.status.orders_paused || state.status.maintenance || state.status.accepting === false) ? PAUSE_MS : IDLE_MS;
+  }
+  return LIVE_MS;
+};
 function statusLoop(ms) {
   clearTimeout(statusTimer); statusTimer = 0;
   if (document.hidden) return;
@@ -1166,24 +1234,69 @@ function explainQueue() {
   if (proc) { const s2 = symMake('lc'); symRest(s2, p === '0'); lines.push(mk('br'), mk('span', { class: 'tqx' }, s2, ' ' + tp)); }
   toast('info', t('a_queue'), proc ? tw + ' ' + tp : tw, lines);
 }
+function renderStatusCountdown() {
+  const s = state.status;
+  if (health.bad || (!s.orders_paused && !(s.maintenance && s.pause_resume_at != null))) {
+    clearInterval(countdownTimer); countdownTimer = 0;
+    return;
+  }
+  const rem = getPauseRemainingSec(s);
+  if (s.orders_paused && !s.maintenance) {
+    const lbl = rem !== null && rem > 0 ? t('status_paused_time', { t: formatCountdown(rem) }) : t('status_paused');
+    [$('#statusDot > span[data-i18n]') || $('#statusDot > span'), $('#footStatus')].forEach(el => {
+      if (el) el.textContent = lbl;
+    });
+  }
+  const txt = buildPausedBannerText(s);
+  if (txt) {
+    $('#announceText').textContent = txt;
+    const sub = $('#submitBtn');
+    if (sub) sub.title = txt;
+  }
+  emitStatusEvent();
+  if (rem === 0 && !document.hidden && Date.now() - lastZeroProbeAt >= 3500) {
+    lastZeroProbeAt = Date.now();
+    loadStatus(true, true);
+  }
+}
+
+function syncStatusCountdown() {
+  const s = state.status;
+  const needTick = !health.bad && (s.orders_paused || (s.maintenance && s.pause_resume_at != null));
+  if (!needTick) {
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
+    return;
+  }
+  if (!countdownTimer) {
+    countdownTimer = setInterval(renderStatusCountdown, 1000);
+  }
+}
+
 function applyStatus() {
   const s = state.status;
   let key = 'status_ok', cls = '';
   if (health.bad) { key = 'status_issue'; cls = 'is-down'; }
   else if (s.maintenance) { key = 'status_down'; cls = 'is-warn'; }
+  else if (s.orders_paused) { key = 'status_paused'; cls = 'is-warn'; }
   // the pill and every [data-health] element (e.g. the footer status's animated symbol: CSS ".is-down > .sym--ops")
   [$('#statusDot'), $('#footStatus'), ...$$('[data-health]')].forEach(el => {
     if (!el) return;
     el.classList.toggle('is-down', cls === 'is-down'); el.classList.toggle('is-warn', cls === 'is-warn');
   });
   // the words only (a direct child span: the symbol beside them is never touched)
+  const rem = getPauseRemainingSec(s);
   [$('#statusDot > span[data-i18n]') || $('#statusDot > span'), $('#footStatus')].forEach(el => {
-    if (el) { el.setAttribute('data-i18n', key); el.textContent = t(key); }
+    if (el) {
+      el.setAttribute('data-i18n', key);
+      el.textContent = (key === 'status_paused' && rem !== null && rem > 0)
+        ? t('status_paused_time', { t: formatCountdown(rem) })
+        : t(key);
+    }
   });
 
   let text = '';
   if (health.bad) text = t('e_unavailable');
-  else if (s.maintenance) text = t('maint_text');
+  else if (s.maintenance || s.orders_paused) text = buildPausedBannerText(s);
   else if (s.notice) text = msgText(s.notice, t('srv_other'));
   $('#announceText').textContent = text;
   const banner = $('#announce');
@@ -1191,12 +1304,18 @@ function applyStatus() {
   banner.classList.toggle('is-bad', health.bad);
 
   const sub = $('#submitBtn');
-  sub.classList.toggle('is-blocked', health.bad || s.maintenance || s.accepting === false);
-  sub.title = health.bad ? t('e_unavailable') : s.maintenance ? t('maint_text') : (s.accepting === false ? t('k_service_closed') : '');
+  sub.classList.toggle('is-blocked', health.bad || s.maintenance || s.orders_paused || s.accepting === false);
+  sub.title = health.bad
+    ? t('e_unavailable')
+    : (s.maintenance || s.orders_paused)
+      ? buildPausedBannerText(s)
+      : (s.accepting === false ? t('k_service_closed') : '');
   if (health.bad) sub.setAttribute('aria-disabled', 'true'); else sub.removeAttribute('aria-disabled');
   ['#verifyBtn', '#histBtn', '#sendAgain'].forEach(q => { const b = $(q); if (b) outBlock(b); });
   $$('.task [data-retry]').forEach(outBlock);
   renderQueue();
+  syncStatusCountdown();
+  emitStatusEvent();
   if (typeof s.christmas === 'boolean') {
     document.documentElement.dataset.xmas = s.christmas ? '1' : '0';
     if (typeof window.setChristmasMode === 'function') window.setChristmasMode(s.christmas);
@@ -1774,7 +1893,8 @@ async function submitTasks() {
   if (state.submitting) return;
   if (outageStop()) return;
   const cdk = $('#cdk'), s = state.status;
-  if (s.maintenance) { toast('err', t('status_down'), t('maint_text')); return; }
+  if (s.maintenance) { toast('err', t('status_down'), buildPausedBannerText(s) || t('maint_text')); loadStatus(true, true); return; }
+  if (s.orders_paused) { toast('err', t('k_orders_paused'), buildPausedBannerText(s) || t('pause_text')); loadStatus(true, true); return; }
   if (s.accepting === false) { toast('err', t('k_service_closed')); return; }
   const email = $('#acEmail'), pass = $('#acPass');
   // Submit & activate stays silent on validation errors (while Check button plays the original buzz sound)
@@ -1856,6 +1976,26 @@ async function sendOrder(key, payload, base, busyTry = 0) {
         return sendOrder(key, payload, base, 1);
       }
       toast('err', t('c_not_sent_t'), t('c_not_sent')); return 'fail';
+    }
+    if (e.code === 'orders_paused' || e.code === 'maintenance') {
+      const ed = e.data || {};
+      const isMaint = e.code === 'maintenance';
+      state.status = {
+        ...state.status,
+        maintenance: isMaint,
+        orders_paused: !isMaint,
+        accepting: false,
+        pause_reason: !isMaint ? (ed.reason || state.status.pause_reason) : null,
+        maintenance_reason: isMaint ? (ed.reason || state.status.maintenance_reason) : null,
+        pause_resume_at: ed.resume_at != null ? Number(ed.resume_at) : state.status.pause_resume_at,
+        pause_remaining_seconds: ed.remaining_seconds != null ? Number(ed.remaining_seconds) : state.status.pause_remaining_seconds,
+      };
+      statusFetchedAtMs = Date.now();
+      wasServiceBlocked = true;
+      applyStatus();
+      loadStatus(true, true);
+      toast('err', t(isMaint ? 'status_down' : 'k_orders_paused'), buildPausedBannerText(state.status));
+      return 'fail';
     }
     if (e.code === 'unavailable' && e.status === 503) { toast('err', t('c_not_sent_t'), t('c_not_sent')); return 'fail'; }
     if (e.status === 0 && navigator.onLine === false) { toast('err', t('c_not_sent_t'), t('e_network')); return 'fail'; }   // offline: it never left
